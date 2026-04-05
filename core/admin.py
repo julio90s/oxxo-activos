@@ -8,6 +8,8 @@ from .models import (
     OrdenTrabajoInstalacion,
     DetalleOrdenInstalacion,
     OrdenTrabajoMantenimiento,
+    OrdenTrabajoBaja,
+    DetalleOrdenTrabajoBaja,
 )
 
 from .admin_permissions import (
@@ -23,7 +25,7 @@ from .admin_permissions import (
     puede_editar_detalle,
 )
 
-from .admin_inlines import DetalleOrdenInline
+from .admin_inlines import DetalleOrdenInline, DetalleOrdenBajaInline
 
 User = get_user_model()
 
@@ -104,7 +106,7 @@ class PerfilUsuarioAdmin(admin.ModelAdmin):
 
 
 # ==============================
-# DETALLE ORDEN
+# DETALLE ORDEN INSTALACIÓN
 # ==============================
 @admin.register(DetalleOrdenInstalacion)
 class DetalleOrdenInstalacionAdmin(admin.ModelAdmin):
@@ -146,6 +148,62 @@ class DetalleOrdenInstalacionAdmin(admin.ModelAdmin):
             return ("orden_instalacion", "activo")
 
         return ("orden_instalacion", "activo")
+
+
+# ==============================
+# DETALLE ORDEN BAJA
+# ==============================
+@admin.register(DetalleOrdenTrabajoBaja)
+class DetalleOrdenTrabajoBajaAdmin(admin.ModelAdmin):
+    list_display = ("orden_baja", "activo")
+    search_fields = ("orden_baja__folio", "activo__placa", "activo__numero_serie")
+    autocomplete_fields = ("orden_baja", "activo")
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return qs
+
+        if es_instalador(request.user):
+            return qs.filter(orden_baja__tecnico_asignado=request.user)
+
+        return qs.none()
+
+    def has_module_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user) or es_instalador(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return True
+
+        if es_instalador(request.user):
+            if obj is None:
+                return True
+            return obj.orden_baja.tecnico_asignado_id == request.user.id
+
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return True
+
+        if es_instalador(request.user):
+            return False
+
+        return False
+
+    def has_add_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def get_readonly_fields(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return ()
+
+        return ("orden_baja", "activo", "observaciones")
 
 
 # ==============================
@@ -406,6 +464,177 @@ class OrdenTrabajoMantenimientoAdmin(admin.ModelAdmin):
             )
 
         return ("folio", "fecha_creacion")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "tecnico_asignado":
+            if es_instalador(request.user):
+                kwargs["queryset"] = User.objects.filter(pk=request.user.pk)
+            elif es_admin(request.user) or es_superuser(request.user):
+                kwargs["queryset"] = User.objects.filter(perfil__rol="INSTALADOR").distinct()
+
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+# ==============================
+# ORDEN DE BAJA
+# ==============================
+@admin.register(OrdenTrabajoBaja)
+class OrdenTrabajoBajaAdmin(admin.ModelAdmin):
+    list_display = (
+        "folio",
+        "estatus",
+        "motivo_baja",
+        "tecnico_asignado",
+        "tienda_central",
+        "fecha_programada_recoleccion",
+        "fecha_creacion",
+    )
+
+    list_filter = (
+        "estatus",
+        "motivo_baja",
+        "tienda_central",
+        "fecha_programada_recoleccion",
+        "fecha_creacion",
+    )
+
+    search_fields = (
+        "folio",
+        "usuario_creador__username",
+        "tecnico_asignado__username",
+        "observaciones",
+        "motivo_detalle",
+        "detalles_baja__activo__placa",
+        "detalles_baja__activo__numero_serie",
+    )
+
+    inlines = [DetalleOrdenBajaInline]
+
+    readonly_fields = (
+        "folio",
+        "fecha_creacion",
+        "fecha_recogida",
+        "fecha_recibida_central",
+        "fecha_completada",
+    )
+
+    autocomplete_fields = ("tienda_central",)
+
+    fieldsets = (
+        ("Información general", {
+            "fields": (
+                "folio",
+                "estatus",
+                "motivo_baja",
+                "motivo_detalle",
+            )
+        }),
+        ("Asignación", {
+            "fields": (
+                "usuario_creador",
+                "tecnico_asignado",
+            )
+        }),
+        ("Ubicación", {
+            "fields": (
+                "tienda_central",
+            )
+        }),
+        ("Fechas", {
+            "fields": (
+                "fecha_programada_recoleccion",
+                "fecha_recogida",
+                "fecha_recibida_central",
+                "fecha_completada",
+                "fecha_creacion",
+            )
+        }),
+        ("Otros", {
+            "fields": (
+                "observaciones",
+            )
+        }),
+    )
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return qs
+
+        if es_instalador(request.user):
+            return qs.filter(tecnico_asignado=request.user)
+
+        return qs.none()
+
+    def has_module_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user) or es_instalador(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return True
+
+        if es_instalador(request.user):
+            if obj is None:
+                return True
+            return obj.tecnico_asignado_id == request.user.id
+
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return True
+
+        if es_instalador(request.user):
+            if obj is None:
+                return True
+            return obj.tecnico_asignado_id == request.user.id
+
+        return False
+
+    def has_add_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def get_readonly_fields(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return (
+                "folio",
+                "fecha_creacion",
+                "fecha_recogida",
+                "fecha_recibida_central",
+                "fecha_completada",
+            )
+
+        if es_instalador(request.user):
+            return (
+                "folio",
+                "fecha_creacion",
+                "fecha_recogida",
+                "fecha_recibida_central",
+                "fecha_completada",
+                "usuario_creador",
+                "tecnico_asignado",
+                "motivo_baja",
+                "motivo_detalle",
+                "tienda_central",
+                "fecha_programada_recoleccion",
+            )
+
+        return (
+            "folio",
+            "fecha_creacion",
+            "fecha_recogida",
+            "fecha_recibida_central",
+            "fecha_completada",
+        )
+
+    def get_inline_instances(self, request, obj=None):
+        if obj is None and es_instalador(request.user):
+            return []
+        return super().get_inline_instances(request, obj)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "tecnico_asignado":

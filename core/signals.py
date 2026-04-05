@@ -11,6 +11,8 @@ from .models import (
     OrdenTrabajoInstalacion,
     DetalleOrdenInstalacion,
     OrdenTrabajoMantenimiento,
+    OrdenTrabajoBaja,
+    DetalleOrdenTrabajoBaja,
 )
 
 User = get_user_model()
@@ -26,6 +28,8 @@ def crear_grupo_administradores():
         OrdenTrabajoInstalacion,
         DetalleOrdenInstalacion,
         OrdenTrabajoMantenimiento,
+        OrdenTrabajoBaja,
+        DetalleOrdenTrabajoBaja,
     ]
 
     permisos = []
@@ -53,6 +57,8 @@ def crear_grupo_instaladores():
         OrdenTrabajoInstalacion,
         DetalleOrdenInstalacion,
         OrdenTrabajoMantenimiento,
+        OrdenTrabajoBaja,
+        DetalleOrdenTrabajoBaja,
     ]
 
     permisos = []
@@ -76,7 +82,7 @@ def crear_perfil_automatico(sender, instance, created, **kwargs):
     if created:
         PerfilUsuario.objects.get_or_create(
             usuario=instance,
-            defaults={"rol": "INSTALADOR"}
+            defaults={"rol": PerfilUsuario.ROL_INSTALADOR}
         )
 
 
@@ -93,9 +99,9 @@ def sincronizar_usuario_con_rol(sender, instance, **kwargs):
     usuario.is_active = True
     usuario.is_staff = True
 
-    if rol == "ADMINISTRADOR":
+    if rol == PerfilUsuario.ROL_ADMINISTRADOR:
         usuario.groups.add(grupo_admin)
-    elif rol == "INSTALADOR":
+    elif rol == PerfilUsuario.ROL_INSTALADOR:
         usuario.groups.add(grupo_instalador)
 
     usuario.save(update_fields=["is_active", "is_staff"])
