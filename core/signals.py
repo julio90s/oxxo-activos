@@ -2,6 +2,7 @@
 
 from django.db.models.signals import post_save
 from django.dispatch import receiver
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 
@@ -12,6 +13,8 @@ from .models import (
     OrdenTrabajoInstalacion,
     DetalleOrdenInstalacion,
 )
+
+User = get_user_model()
 
 
 def crear_grupo_administradores():
@@ -58,6 +61,19 @@ def crear_grupo_instaladores():
     return grupo
 
 
+@receiver(post_save, sender=User)
+def crear_perfil_automatico(sender, instance, created, **kwargs):
+    """
+    Cuando se crea un User, crear automáticamente su PerfilUsuario.
+    Por defecto se crea como INSTALADOR.
+    """
+    if created:
+        PerfilUsuario.objects.get_or_create(
+            usuario=instance,
+            defaults={"rol": "INSTALADOR"}
+        )
+
+
 @receiver(post_save, sender=PerfilUsuario)
 def sincronizar_usuario_con_rol(sender, instance, **kwargs):
     usuario = instance.usuario
@@ -79,4 +95,4 @@ def sincronizar_usuario_con_rol(sender, instance, **kwargs):
     elif rol == "INSTALADOR":
         usuario.groups.add(grupo_instalador)
 
-    usuario.save()
+    usuario.save(update_fields=["is_active", "is_staff"])
