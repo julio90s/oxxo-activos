@@ -1,7 +1,6 @@
 from django.db import models
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.contrib.auth.admin import UserAdmin
 
 
 class Tienda(models.Model):
@@ -92,7 +91,7 @@ class PerfilUsuario(models.Model):
     def __str__(self):
         return f"{self.usuario.username} - {self.rol}"
 
-#
+
 class OrdenTrabajoInstalacion(models.Model):
     ESTATUS_ASIGNADA = "ASIGNADA"
     ESTATUS_EN_PROCESO = "EN_PROCESO"
@@ -159,7 +158,7 @@ class OrdenTrabajoInstalacion(models.Model):
 
     def __str__(self):
         return f"{self.folio} - {self.tienda_destino.nombre}"
-####
+
     def clean(self):
         if self.tienda_origen and self.tienda_destino:
             if self.tienda_origen == self.tienda_destino:
@@ -184,13 +183,10 @@ class OrdenTrabajoInstalacion(models.Model):
                     raise ValidationError({
                         "estatus": f"No se permite cambiar una orden de '{estatus_anterior}' a '{estatus_nuevo}'."
                     })
-###
+
     def _aplicar_logica_estatus_activos(self, estatus_anterior):
         detalles = self.detalles.select_related("activo").all()
 
-        # Si la orden se completa:
-        # - mover activos a tienda destino
-        # - dejarlos disponibles
         if self.estatus == self.ESTATUS_COMPLETADA:
             for detalle in detalles:
                 activo = detalle.activo
@@ -198,17 +194,12 @@ class OrdenTrabajoInstalacion(models.Model):
                 activo.estatus = Activo.ESTATUS_DISPONIBLE
                 activo.save(update_fields=["ubicacion", "estatus"])
 
-        # Si la orden se cancela:
-        # - dejar activos disponibles
-        # - conservar ubicación actual/original
         elif self.estatus == self.ESTATUS_CANCELADA:
             for detalle in detalles:
                 activo = detalle.activo
                 activo.estatus = Activo.ESTATUS_DISPONIBLE
                 activo.save(update_fields=["estatus"])
 
-        # Si la orden está asignada o en proceso:
-        # - mantener activos como asignados
         elif self.estatus in [self.ESTATUS_ASIGNADA, self.ESTATUS_EN_PROCESO]:
             for detalle in detalles:
                 activo = detalle.activo
@@ -229,12 +220,9 @@ class OrdenTrabajoInstalacion(models.Model):
 
         super().save(*args, **kwargs)
 
-        # Solo aplicar lógica si:
-        # - es una orden ya existente que cambió de estatus
-        # - o por alguna razón quieres reforzar el estado actual
         if estatus_anterior != self.estatus:
             self._aplicar_logica_estatus_activos(estatus_anterior)
-#
+
 
 class DetalleOrdenInstalacion(models.Model):
     orden_instalacion = models.ForeignKey(
@@ -260,7 +248,7 @@ class DetalleOrdenInstalacion(models.Model):
 
     def __str__(self):
         return f"{self.orden_instalacion.folio} - {self.activo.placa}"
-####
+
     def clean(self):
         super().clean()
 
@@ -269,7 +257,6 @@ class DetalleOrdenInstalacion(models.Model):
 
         orden = getattr(self, "orden_instalacion", None)
 
-    # Validar que el activo pertenezca a la tienda de origen seleccionada
         if orden and orden.tienda_origen_id and self.activo.ubicacion_id != orden.tienda_origen_id:
             raise ValidationError({
                 "activo": (
@@ -278,7 +265,6 @@ class DetalleOrdenInstalacion(models.Model):
                 )
             })
 
-    # Si la orden aún no está guardada, solo validar disponibilidad
         if not self.orden_instalacion_id:
             if self.activo.estatus != Activo.ESTATUS_DISPONIBLE:
                 raise ValidationError({
@@ -306,14 +292,13 @@ class DetalleOrdenInstalacion(models.Model):
                 raise ValidationError({
                     "activo": f"El activo {self.activo} no está disponible."
                 })
-###
+
     def save(self, *args, **kwargs):
         es_nuevo = self.pk is None
 
         self.full_clean()
         super().save(*args, **kwargs)
 
-        # Solo cambiar a ASIGNADO cuando realmente se agrega por primera vez
         if es_nuevo and self.activo.estatus != Activo.ESTATUS_ASIGNADO:
             self.activo.estatus = Activo.ESTATUS_ASIGNADO
             self.activo.save(update_fields=["estatus"])
@@ -324,3 +309,167 @@ class DetalleOrdenInstalacion(models.Model):
 
         activo.estatus = Activo.ESTATUS_DISPONIBLE
         activo.save(update_fields=["estatus"])
+
+
+class OrdenTrabajoMantenimiento(models.Model):
+    ESTATUS_ASIGNADA = "ASIGNADA"
+    ESTATUS_EN_REVISION = "EN_REVISION"
+    ESTATUS_EN_MANTENIMIENTO = "EN_MANTENIMIENTO"
+    ESTATUS_COMPLETADA = "COMPLETADA"
+    ESTATUS_CANCELADA = "CANCELADA"
+
+    ESTATUS_CHOICES = [
+        (ESTATUS_ASIGNADA, "Asignada"),
+        (ESTATUS_EN_REVISION, "En revisión"),
+        (ESTATUS_EN_MANTENIMIENTO, "En mantenimiento"),
+        (ESTATUS_COMPLETADA, "Completada"),
+        (ESTATUS_CANCELADA, "Cancelada"),
+    ]
+
+    TIPO_PREVENTIVO = "PREVENTIVO"
+    TIPO_CORRECTIVO = "CORRECTIVO"
+
+    TIPO_CHOICES = [
+        (TIPO_PREVENTIVO, "Preventivo"),
+        (TIPO_CORRECTIVO, "Correctivo"),
+    ]
+
+    RESULTADO_REPARADO = "REPARADO"
+    RESULTADO_NO_REPARABLE = "NO_REPARABLE"
+    RESULTADO_PENDIENTE = "PENDIENTE"
+
+    RESULTADO_CHOICES = [
+        (RESULTADO_REPARADO, "Reparado"),
+        (RESULTADO_NO_REPARABLE, "No reparable"),
+        (RESULTADO_PENDIENTE, "Pendiente"),
+    ]
+
+    folio = models.CharField(max_length=30, unique=True, blank=True)
+    estatus = models.CharField(
+        max_length=25,
+        choices=ESTATUS_CHOICES,
+        default=ESTATUS_ASIGNADA
+    )
+    tipo_mantenimiento = models.CharField(
+        max_length=20,
+        choices=TIPO_CHOICES
+    )
+    activo = models.ForeignKey(
+        Activo,
+        on_delete=models.PROTECT,
+        related_name="ordenes_mantenimiento"
+    )
+    usuario_creador = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="mantenimientos_creados"
+    )
+    tecnico_asignado = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="mantenimientos_asignados"
+    )
+    motivo_falla = models.TextField(blank=True, null=True)
+    diagnostico = models.TextField(blank=True, null=True)
+    trabajo_realizado = models.TextField(blank=True, null=True)
+    resultado = models.CharField(
+        max_length=20,
+        choices=RESULTADO_CHOICES,
+        blank=True,
+        null=True
+    )
+    fecha_programada = models.DateField(blank=True, null=True)
+    fecha_inicio = models.DateTimeField(blank=True, null=True)
+    fecha_fin = models.DateTimeField(blank=True, null=True)
+    observaciones = models.TextField(blank=True, null=True)
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Orden de mantenimiento"
+        verbose_name_plural = "Órdenes de mantenimiento"
+        ordering = ["-fecha_creacion"]
+
+    def __str__(self):
+        return f"{self.folio or 'SIN-FOLIO'} - {self.activo.placa}"
+
+    def clean(self):
+        super().clean()
+
+        if not self.activo_id:
+            return
+
+        if not self.pk and self.activo.estatus == Activo.ESTATUS_INACTIVO:
+            raise ValidationError({
+                "activo": "No se puede mandar a mantenimiento un activo inactivo."
+            })
+
+        qs_activas = OrdenTrabajoMantenimiento.objects.filter(
+            activo=self.activo,
+            estatus__in=[
+                self.ESTATUS_ASIGNADA,
+                self.ESTATUS_EN_REVISION,
+                self.ESTATUS_EN_MANTENIMIENTO,
+            ]
+        )
+
+        if self.pk:
+            qs_activas = qs_activas.exclude(pk=self.pk)
+
+        if qs_activas.exists():
+            raise ValidationError({
+                "activo": "Este activo ya tiene una orden de mantenimiento activa."
+            })
+
+        if self.pk:
+            anterior = OrdenTrabajoMantenimiento.objects.get(pk=self.pk)
+
+            transiciones_validas = {
+                self.ESTATUS_ASIGNADA: [self.ESTATUS_EN_REVISION, self.ESTATUS_CANCELADA],
+                self.ESTATUS_EN_REVISION: [self.ESTATUS_EN_MANTENIMIENTO, self.ESTATUS_CANCELADA],
+                self.ESTATUS_EN_MANTENIMIENTO: [self.ESTATUS_COMPLETADA, self.ESTATUS_CANCELADA],
+                self.ESTATUS_COMPLETADA: [],
+                self.ESTATUS_CANCELADA: [],
+            }
+
+            if anterior.estatus != self.estatus:
+                if self.estatus not in transiciones_validas.get(anterior.estatus, []):
+                    raise ValidationError({
+                        "estatus": f"No se permite cambiar una orden de '{anterior.estatus}' a '{self.estatus}'."
+                    })
+
+        if self.estatus == self.ESTATUS_COMPLETADA and not self.resultado:
+            raise ValidationError({
+                "resultado": "Debes indicar el resultado del mantenimiento al completar la orden."
+            })
+
+    def _aplicar_logica_activo(self):
+        activo = self.activo
+
+        if self.estatus in [self.ESTATUS_EN_REVISION, self.ESTATUS_EN_MANTENIMIENTO]:
+            if activo.estatus != Activo.ESTATUS_INACTIVO:
+                activo.estatus = Activo.ESTATUS_INACTIVO
+                activo.save(update_fields=["estatus"])
+
+        elif self.estatus == self.ESTATUS_COMPLETADA:
+            if self.resultado == self.RESULTADO_REPARADO:
+                activo.estatus = Activo.ESTATUS_DISPONIBLE
+            elif self.resultado in [self.RESULTADO_NO_REPARABLE, self.RESULTADO_PENDIENTE]:
+                activo.estatus = Activo.ESTATUS_INACTIVO
+
+            activo.save(update_fields=["estatus"])
+
+        elif self.estatus in [self.ESTATUS_ASIGNADA, self.ESTATUS_CANCELADA]:
+            if activo.estatus == Activo.ESTATUS_INACTIVO:
+                activo.estatus = Activo.ESTATUS_DISPONIBLE
+                activo.save(update_fields=["estatus"])
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+
+        super().save(*args, **kwargs)
+
+        if not self.folio:
+            self.folio = f"OTM-{self.pk:05d}"
+            type(self).objects.filter(pk=self.pk).update(folio=self.folio)
+
+        self._aplicar_logica_activo()

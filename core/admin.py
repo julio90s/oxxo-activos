@@ -275,3 +275,58 @@ class OrdenTrabajoInstalacionAdmin(admin.ModelAdmin):
                 kwargs["queryset"] = User.objects.filter(perfil__rol="INSTALADOR").distinct()
 
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+from .models import OrdenTrabajoMantenimiento
+# ==============================
+# ORDEN DE MANTENIMIENTO
+# ==============================
+@admin.register(OrdenTrabajoMantenimiento)
+class OrdenTrabajoMantenimientoAdmin(admin.ModelAdmin):
+    list_display = (
+        "folio",
+        "estatus",
+        "tipo_mantenimiento",
+        "activo",
+        "tecnico_asignado",
+        "fecha_creacion",
+    )
+
+    list_filter = ("estatus", "tipo_mantenimiento")
+    search_fields = ("folio", "activo__placa", "tecnico_asignado__username")
+
+    readonly_fields = ("folio", "fecha_creacion")
+
+    fieldsets = (
+        ("General", {
+            "fields": ("folio", "estatus", "tipo_mantenimiento")
+        }),
+        ("Activo", {
+            "fields": ("activo",)
+        }),
+        ("Asignación", {
+            "fields": ("usuario_creador", "tecnico_asignado")
+        }),
+        ("Diagnóstico", {
+            "fields": ("motivo_falla", "diagnostico", "trabajo_realizado")
+        }),
+        ("Resultado", {
+            "fields": ("resultado",)
+        }),
+        ("Fechas", {
+            "fields": ("fecha_programada", "fecha_inicio", "fecha_fin")
+        }),
+        ("Otros", {
+            "fields": ("observaciones",)
+        }),
+    )
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return qs
+
+        if es_instalador(request.user):
+            return qs.filter(tecnico_asignado=request.user)
+
+        return qs.none()

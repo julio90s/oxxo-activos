@@ -5,7 +5,7 @@ from django.dispatch import receiver
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
-
+from .models import OrdenTrabajoMantenimiento
 from .models import (
     PerfilUsuario,
     Tienda,
@@ -20,7 +20,8 @@ User = get_user_model()
 def crear_grupo_administradores():
     grupo, _ = Group.objects.get_or_create(name="Administradores")
 
-    modelos = [Tienda, Activo, PerfilUsuario, OrdenTrabajoInstalacion, DetalleOrdenInstalacion]
+    
+    modelos = [Tienda, Activo, PerfilUsuario, OrdenTrabajoInstalacion, DetalleOrdenInstalacion, OrdenTrabajoMantenimiento]
 
     permisos = []
     for modelo in modelos:
@@ -43,7 +44,7 @@ def crear_grupo_administradores():
 def crear_grupo_instaladores():
     grupo, _ = Group.objects.get_or_create(name="Instaladores")
 
-    modelos = [OrdenTrabajoInstalacion, DetalleOrdenInstalacion]
+    modelos = [OrdenTrabajoInstalacion, DetalleOrdenInstalacion, OrdenTrabajoMantenimiento]
 
     permisos = []
     for modelo in modelos:
