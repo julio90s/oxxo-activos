@@ -1,17 +1,16 @@
-# core/signals.py
-
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
-from .models import OrdenTrabajoMantenimiento
+
 from .models import (
     PerfilUsuario,
     Tienda,
     Activo,
     OrdenTrabajoInstalacion,
     DetalleOrdenInstalacion,
+    OrdenTrabajoMantenimiento,
 )
 
 User = get_user_model()
@@ -20,8 +19,14 @@ User = get_user_model()
 def crear_grupo_administradores():
     grupo, _ = Group.objects.get_or_create(name="Administradores")
 
-    
-    modelos = [Tienda, Activo, PerfilUsuario, OrdenTrabajoInstalacion, DetalleOrdenInstalacion, OrdenTrabajoMantenimiento]
+    modelos = [
+        Tienda,
+        Activo,
+        PerfilUsuario,
+        OrdenTrabajoInstalacion,
+        DetalleOrdenInstalacion,
+        OrdenTrabajoMantenimiento,
+    ]
 
     permisos = []
     for modelo in modelos:
@@ -44,7 +49,11 @@ def crear_grupo_administradores():
 def crear_grupo_instaladores():
     grupo, _ = Group.objects.get_or_create(name="Instaladores")
 
-    modelos = [OrdenTrabajoInstalacion, DetalleOrdenInstalacion, OrdenTrabajoMantenimiento]
+    modelos = [
+        OrdenTrabajoInstalacion,
+        DetalleOrdenInstalacion,
+        OrdenTrabajoMantenimiento,
+    ]
 
     permisos = []
     for modelo in modelos:
@@ -64,10 +73,6 @@ def crear_grupo_instaladores():
 
 @receiver(post_save, sender=User)
 def crear_perfil_automatico(sender, instance, created, **kwargs):
-    """
-    Cuando se crea un User, crear automáticamente su PerfilUsuario.
-    Por defecto se crea como INSTALADOR.
-    """
     if created:
         PerfilUsuario.objects.get_or_create(
             usuario=instance,
@@ -83,16 +88,13 @@ def sincronizar_usuario_con_rol(sender, instance, **kwargs):
     grupo_admin = crear_grupo_administradores()
     grupo_instalador = crear_grupo_instaladores()
 
-    # Limpiar grupos de roles previos
     usuario.groups.remove(grupo_admin, grupo_instalador)
 
-    # Configuración base
     usuario.is_active = True
     usuario.is_staff = True
 
     if rol == "ADMINISTRADOR":
         usuario.groups.add(grupo_admin)
-
     elif rol == "INSTALADOR":
         usuario.groups.add(grupo_instalador)
 
