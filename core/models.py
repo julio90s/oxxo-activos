@@ -667,7 +667,7 @@ class OrdenTrabajoBaja(models.Model):
         else:
             self.full_clean()
             super().save(*args, **kwargs)
-
+########
         if estatus_anterior != self.estatus:
             if self.estatus == self.ESTATUS_RECOGIDA and not self.fecha_recogida:
                 self.fecha_recogida = timezone.now()
@@ -684,9 +684,6 @@ class OrdenTrabajoBaja(models.Model):
                 type(self).objects.filter(pk=self.pk).update(fecha_completada=self.fecha_completada)
 
             self._aplicar_logica_activos()
-            self._registrar_log_auditoria(
-                "CREACION_ORDEN_BAJA" if es_nueva else "CAMBIO_ESTATUS_ORDEN_BAJA"
-            )
 
 
 class DetalleOrdenTrabajoBaja(models.Model):
@@ -966,7 +963,7 @@ class OrdenTrabajoTraspaso(models.Model):
         else:
             self.full_clean()
             super().save(*args, **kwargs)
-
+########
         if estatus_anterior != self.estatus:
             if self.estatus == self.ESTATUS_EN_TRANSITO and not self.fecha_salida:
                 self.fecha_salida = timezone.now()
@@ -987,9 +984,6 @@ class OrdenTrabajoTraspaso(models.Model):
                 )
 
             self._aplicar_logica_activos()
-            self._registrar_log_auditoria(
-                "CREACION_ORDEN_TRASPASO" if es_nueva else "CAMBIO_ESTATUS_ORDEN_TRASPASO"
-            )
 
 
 class DetalleOrdenTrabajoTraspaso(models.Model):
@@ -1155,3 +1149,100 @@ class DetalleOrdenTrabajoTraspaso(models.Model):
                 activo.save(update_fields=["estatus", "ubicacion"])
             else:
                 activo.save(update_fields=["estatus"])
+
+# auditorias-----------------------------------------------------------------
+class LogAuditoria(models.Model):
+    ACCION_CREACION = "CREACION"
+    ACCION_EDICION = "EDICION"
+    ACCION_ELIMINACION = "ELIMINACION"
+    ACCION_CAMBIO_ESTATUS = "CAMBIO_ESTATUS"
+    ACCION_CAMBIO_UBICACION = "CAMBIO_UBICACION"
+    ACCION_ASIGNACION_TECNICO = "ASIGNACION_TECNICO"
+    ACCION_AGREGAR_DETALLE = "AGREGAR_DETALLE"
+    ACCION_ELIMINAR_DETALLE = "ELIMINAR_DETALLE"
+    ACCION_CANCELACION = "CANCELACION"
+    ACCION_FINALIZACION = "FINALIZACION"
+
+    # Compatibilidad con hooks ya existentes
+    ACCION_CREACION_ORDEN_BAJA = "CREACION_ORDEN_BAJA"
+    ACCION_CAMBIO_ESTATUS_ORDEN_BAJA = "CAMBIO_ESTATUS_ORDEN_BAJA"
+    ACCION_CREACION_ORDEN_TRASPASO = "CREACION_ORDEN_TRASPASO"
+    ACCION_CAMBIO_ESTATUS_ORDEN_TRASPASO = "CAMBIO_ESTATUS_ORDEN_TRASPASO"
+
+    ACCION_CHOICES = [
+        (ACCION_CREACION, "Creación"),
+        (ACCION_EDICION, "Edición"),
+        (ACCION_ELIMINACION, "Eliminación"),
+        (ACCION_CAMBIO_ESTATUS, "Cambio de estatus"),
+        (ACCION_CAMBIO_UBICACION, "Cambio de ubicación"),
+        (ACCION_ASIGNACION_TECNICO, "Asignación de técnico"),
+        (ACCION_AGREGAR_DETALLE, "Agregar detalle"),
+        (ACCION_ELIMINAR_DETALLE, "Eliminar detalle"),
+        (ACCION_CANCELACION, "Cancelación"),
+        (ACCION_FINALIZACION, "Finalización"),
+        (ACCION_CREACION_ORDEN_BAJA, "Creación de orden de baja"),
+        (ACCION_CAMBIO_ESTATUS_ORDEN_BAJA, "Cambio de estatus de orden de baja"),
+        (ACCION_CREACION_ORDEN_TRASPASO, "Creación de orden de traspaso"),
+        (ACCION_CAMBIO_ESTATUS_ORDEN_TRASPASO, "Cambio de estatus de orden de traspaso"),
+    ]
+
+    usuario = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="logs_auditoria"
+    )
+    username = models.CharField(max_length=150, blank=True)
+    rol = models.CharField(max_length=30, blank=True)
+
+    accion = models.CharField(
+        max_length=50,
+        choices=ACCION_CHOICES,
+        db_index=True
+    )
+
+    entidad = models.CharField(max_length=100, db_index=True)
+    entidad_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    referencia = models.CharField(max_length=150, blank=True, db_index=True)
+
+    detalle = models.TextField()
+    valor_anterior = models.JSONField(null=True, blank=True)
+    valor_nuevo = models.JSONField(null=True, blank=True)
+
+    ip_origen = models.GenericIPAddressField(null=True, blank=True)
+    observaciones = models.TextField(blank=True, null=True)
+
+    fecha_evento = models.DateTimeField(
+        default=timezone.now,
+        db_index=True
+    )
+
+    class Meta:
+        verbose_name = "Log de auditoría"
+        verbose_name_plural = "Logs de auditoría"
+        ordering = ["-fecha_evento"]
+        indexes = [
+            models.Index(fields=["fecha_evento"]),
+            models.Index(fields=["accion"]),
+            models.Index(fields=["entidad"]),
+            models.Index(fields=["referencia"]),
+        ]
+
+    def __str__(self):
+        return f"{self.fecha_evento:%Y-%m-%d %H:%M:%S} - {self.accion} - {self.entidad} - {self.referencia or self.entidad_id or 'SIN-REF'}"
+####
+    def save(self, *args, **kwargs):
+        if self.usuario:
+            if not self.username:
+                self.username = self.usuario.username
+
+            if not self.rol:
+                if self.usuario.is_superuser:
+                    self.rol = "SUPERUSUARIO"
+                else:
+                    perfil = getattr(self.usuario, "perfil", None)
+                    if perfil and getattr(perfil, "rol", None):
+                        self.rol = perfil.rol
+
+        super().save(*args, **kwargs)
