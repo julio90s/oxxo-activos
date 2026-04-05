@@ -13,6 +13,8 @@ from .models import (
     OrdenTrabajoMantenimiento,
     OrdenTrabajoBaja,
     DetalleOrdenTrabajoBaja,
+    OrdenTrabajoTraspaso,
+    DetalleOrdenTrabajoTraspaso,
 )
 
 User = get_user_model()
@@ -30,6 +32,8 @@ def crear_grupo_administradores():
         OrdenTrabajoMantenimiento,
         OrdenTrabajoBaja,
         DetalleOrdenTrabajoBaja,
+        OrdenTrabajoTraspaso,
+        DetalleOrdenTrabajoTraspaso,
     ]
 
     permisos = []
@@ -59,6 +63,8 @@ def crear_grupo_instaladores():
         OrdenTrabajoMantenimiento,
         OrdenTrabajoBaja,
         DetalleOrdenTrabajoBaja,
+        OrdenTrabajoTraspaso,
+        DetalleOrdenTrabajoTraspaso,
     ]
 
     permisos = []

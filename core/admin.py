@@ -10,6 +10,8 @@ from .models import (
     OrdenTrabajoMantenimiento,
     OrdenTrabajoBaja,
     DetalleOrdenTrabajoBaja,
+    OrdenTrabajoTraspaso,
+    DetalleOrdenTrabajoTraspaso,
 )
 
 from .admin_permissions import (
@@ -25,7 +27,11 @@ from .admin_permissions import (
     puede_editar_detalle,
 )
 
-from .admin_inlines import DetalleOrdenInline, DetalleOrdenBajaInline
+from .admin_inlines import (
+    DetalleOrdenInline,
+    DetalleOrdenBajaInline,
+    DetalleOrdenTraspasoInline,
+)
 
 User = get_user_model()
 
@@ -207,6 +213,62 @@ class DetalleOrdenTrabajoBajaAdmin(admin.ModelAdmin):
 
 
 # ==============================
+# DETALLE ORDEN TRASPASO
+# ==============================
+@admin.register(DetalleOrdenTrabajoTraspaso)
+class DetalleOrdenTrabajoTraspasoAdmin(admin.ModelAdmin):
+    list_display = ("orden_traspaso", "activo")
+    search_fields = ("orden_traspaso__folio", "activo__placa", "activo__numero_serie")
+    autocomplete_fields = ("orden_traspaso", "activo")
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return qs
+
+        if es_instalador(request.user):
+            return qs.filter(orden_traspaso__tecnico_asignado=request.user)
+
+        return qs.none()
+
+    def has_module_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user) or es_instalador(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return True
+
+        if es_instalador(request.user):
+            if obj is None:
+                return True
+            return obj.orden_traspaso.tecnico_asignado_id == request.user.id
+
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return True
+
+        if es_instalador(request.user):
+            return False
+
+        return False
+
+    def has_add_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def get_readonly_fields(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return ()
+
+        return ("orden_traspaso", "activo", "observaciones")
+
+
+# ==============================
 # ORDEN DE INSTALACIÓN
 # ==============================
 @admin.register(OrdenTrabajoInstalacion)
@@ -215,6 +277,7 @@ class OrdenTrabajoInstalacionAdmin(admin.ModelAdmin):
         "folio",
         "estatus",
         "prioridad",
+        "usuario_creador",
         "usuario_instalador",
         "tienda_origen",
         "tienda_destino",
@@ -241,43 +304,63 @@ class OrdenTrabajoInstalacionAdmin(admin.ModelAdmin):
     )
 
     inlines = [DetalleOrdenInline]
-
-    readonly_fields = ("folio", "fecha_creacion")
     autocomplete_fields = ("tienda_origen", "tienda_destino")
 
-    fieldsets = (
-        ("Información general", {
-            "fields": (
-                "folio",
-                "estatus",
-                "prioridad",
-                "descripcion",
-            )
-        }),
-        ("Asignación", {
-            "fields": (
-                "usuario_creador",
+    def get_readonly_fields(self, request, obj=None):
+        base = ("folio", "fecha_creacion")
+
+        if obj:
+            base = base + ("usuario_creador",)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return base
+
+        if es_instalador(request.user):
+            return base + (
                 "usuario_instalador",
-            )
-        }),
-        ("Ubicación", {
-            "fields": (
                 "tienda_origen",
                 "tienda_destino",
+                "prioridad",
             )
-        }),
-        ("Fechas", {
-            "fields": (
-                "fecha_programada_instalacion",
-                "fecha_creacion",
-            )
-        }),
-        ("Otros", {
-            "fields": (
-                "comentarios",
-            )
-        }),
-    )
+
+        return base
+
+    def get_fieldsets(self, request, obj=None):
+        return (
+            ("Información general", {
+                "fields": (
+                    "folio",
+                    "estatus",
+                    "prioridad",
+                    "descripcion",
+                )
+            }),
+            ("Asignación", {
+                "fields": (
+                    "usuario_instalador",
+                ) if obj is None else (
+                    "usuario_creador",
+                    "usuario_instalador",
+                )
+            }),
+            ("Ubicación", {
+                "fields": (
+                    "tienda_origen",
+                    "tienda_destino",
+                )
+            }),
+            ("Fechas", {
+                "fields": (
+                    "fecha_programada_instalacion",
+                    "fecha_creacion",
+                )
+            }),
+            ("Otros", {
+                "fields": (
+                    "comentarios",
+                )
+            }),
+        )
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
@@ -305,22 +388,10 @@ class OrdenTrabajoInstalacionAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return puede_eliminar_orden(request.user)
 
-    def get_readonly_fields(self, request, obj=None):
-        if es_superuser(request.user) or es_admin(request.user):
-            return ("folio", "fecha_creacion")
-
-        if es_instalador(request.user):
-            return (
-                "folio",
-                "fecha_creacion",
-                "usuario_creador",
-                "usuario_instalador",
-                "tienda_origen",
-                "tienda_destino",
-                "prioridad",
-            )
-
-        return ("folio", "fecha_creacion")
+    def save_model(self, request, obj, form, change):
+        if not change and not obj.usuario_creador_id:
+            obj.usuario_creador = request.user
+        super().save_model(request, obj, form, change)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "usuario_instalador":
@@ -341,6 +412,7 @@ class OrdenTrabajoMantenimientoAdmin(admin.ModelAdmin):
         "folio",
         "estatus",
         "tipo_mantenimiento",
+        "usuario_creador",
         "activo",
         "tecnico_asignado",
         "fecha_programada",
@@ -362,49 +434,69 @@ class OrdenTrabajoMantenimientoAdmin(admin.ModelAdmin):
         "tecnico_asignado__username",
     )
 
-    readonly_fields = ("folio", "fecha_creacion")
+    def get_readonly_fields(self, request, obj=None):
+        base = ("folio", "fecha_creacion")
 
-    fieldsets = (
-        ("Información general", {
-            "fields": (
-                "folio",
-                "estatus",
-                "tipo_mantenimiento",
-            )
-        }),
-        ("Activo", {
-            "fields": (
-                "activo",
-            )
-        }),
-        ("Asignación", {
-            "fields": (
-                "usuario_creador",
+        if obj:
+            base = base + ("usuario_creador",)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return base
+
+        if es_instalador(request.user):
+            return base + (
                 "tecnico_asignado",
-            )
-        }),
-        ("Diagnóstico", {
-            "fields": (
-                "motivo_falla",
-                "diagnostico",
-                "trabajo_realizado",
-                "resultado",
-            )
-        }),
-        ("Fechas", {
-            "fields": (
+                "activo",
+                "tipo_mantenimiento",
                 "fecha_programada",
-                "fecha_inicio",
-                "fecha_fin",
-                "fecha_creacion",
             )
-        }),
-        ("Otros", {
-            "fields": (
-                "observaciones",
-            )
-        }),
-    )
+
+        return base
+
+    def get_fieldsets(self, request, obj=None):
+        return (
+            ("Información general", {
+                "fields": (
+                    "folio",
+                    "estatus",
+                    "tipo_mantenimiento",
+                )
+            }),
+            ("Activo", {
+                "fields": (
+                    "activo",
+                )
+            }),
+            ("Asignación", {
+                "fields": (
+                    "tecnico_asignado",
+                ) if obj is None else (
+                    "usuario_creador",
+                    "tecnico_asignado",
+                )
+            }),
+            ("Diagnóstico", {
+                "fields": (
+                    "motivo_falla",
+                    "diagnostico",
+                    "trabajo_realizado",
+                    "resultado",
+                )
+            }),
+            ("Fechas", {
+                "fields": (
+                    "fecha_programada",
+                    "fecha_inicio",
+                    "fecha_fin",
+                    "fecha_creacion",
+                )
+            }),
+            ("Otros", {
+                "fields": (
+                    "observaciones",
+                )
+            }),
+        )
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
@@ -448,22 +540,10 @@ class OrdenTrabajoMantenimientoAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return es_superuser(request.user) or es_admin(request.user)
 
-    def get_readonly_fields(self, request, obj=None):
-        if es_superuser(request.user) or es_admin(request.user):
-            return ("folio", "fecha_creacion")
-
-        if es_instalador(request.user):
-            return (
-                "folio",
-                "fecha_creacion",
-                "usuario_creador",
-                "tecnico_asignado",
-                "activo",
-                "tipo_mantenimiento",
-                "fecha_programada",
-            )
-
-        return ("folio", "fecha_creacion")
+    def save_model(self, request, obj, form, change):
+        if not change and not obj.usuario_creador_id:
+            obj.usuario_creador = request.user
+        super().save_model(request, obj, form, change)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "tecnico_asignado":
@@ -484,6 +564,7 @@ class OrdenTrabajoBajaAdmin(admin.ModelAdmin):
         "folio",
         "estatus",
         "motivo_baja",
+        "usuario_creador",
         "tecnico_asignado",
         "tienda_central",
         "fecha_programada_recoleccion",
@@ -509,52 +590,72 @@ class OrdenTrabajoBajaAdmin(admin.ModelAdmin):
     )
 
     inlines = [DetalleOrdenBajaInline]
-
-    readonly_fields = (
-        "folio",
-        "fecha_creacion",
-        "fecha_recogida",
-        "fecha_recibida_central",
-        "fecha_completada",
-    )
-
     autocomplete_fields = ("tienda_central",)
 
-    fieldsets = (
-        ("Información general", {
-            "fields": (
-                "folio",
-                "estatus",
+    def get_readonly_fields(self, request, obj=None):
+        base = (
+            "folio",
+            "fecha_creacion",
+            "fecha_recogida",
+            "fecha_recibida_central",
+            "fecha_completada",
+        )
+
+        if obj:
+            base = base + ("usuario_creador",)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return base
+
+        if es_instalador(request.user):
+            return base + (
+                "tecnico_asignado",
                 "motivo_baja",
                 "motivo_detalle",
-            )
-        }),
-        ("Asignación", {
-            "fields": (
-                "usuario_creador",
-                "tecnico_asignado",
-            )
-        }),
-        ("Ubicación", {
-            "fields": (
                 "tienda_central",
-            )
-        }),
-        ("Fechas", {
-            "fields": (
                 "fecha_programada_recoleccion",
-                "fecha_recogida",
-                "fecha_recibida_central",
-                "fecha_completada",
-                "fecha_creacion",
             )
-        }),
-        ("Otros", {
-            "fields": (
-                "observaciones",
-            )
-        }),
-    )
+
+        return base
+
+    def get_fieldsets(self, request, obj=None):
+        return (
+            ("Información general", {
+                "fields": (
+                    "folio",
+                    "estatus",
+                    "motivo_baja",
+                    "motivo_detalle",
+                )
+            }),
+            ("Asignación", {
+                "fields": (
+                    "tecnico_asignado",
+                ) if obj is None else (
+                    "usuario_creador",
+                    "tecnico_asignado",
+                )
+            }),
+            ("Ubicación", {
+                "fields": (
+                    "tienda_central",
+                )
+            }),
+            ("Fechas", {
+                "fields": (
+                    "fecha_programada_recoleccion",
+                    "fecha_recogida",
+                    "fecha_recibida_central",
+                    "fecha_completada",
+                    "fecha_creacion",
+                )
+            }),
+            ("Otros", {
+                "fields": (
+                    "observaciones",
+                )
+            }),
+        )
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
@@ -598,43 +699,178 @@ class OrdenTrabajoBajaAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return es_superuser(request.user) or es_admin(request.user)
 
+    def get_inline_instances(self, request, obj=None):
+        if obj is None and es_instalador(request.user):
+            return []
+        return super().get_inline_instances(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        if not change and not obj.usuario_creador_id:
+            obj.usuario_creador = request.user
+        super().save_model(request, obj, form, change)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "tecnico_asignado":
+            if es_instalador(request.user):
+                kwargs["queryset"] = User.objects.filter(pk=request.user.pk)
+            elif es_admin(request.user) or es_superuser(request.user):
+                kwargs["queryset"] = User.objects.filter(perfil__rol="INSTALADOR").distinct()
+
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+# ==============================
+# ORDEN DE TRASPASO
+# ==============================
+@admin.register(OrdenTrabajoTraspaso)
+class OrdenTrabajoTraspasoAdmin(admin.ModelAdmin):
+    list_display = (
+        "folio",
+        "estatus",
+        "usuario_creador",
+        "tecnico_asignado",
+        "tienda_origen",
+        "tienda_destino",
+        "fecha_programada_traspaso",
+        "fecha_creacion",
+    )
+
+    list_filter = (
+        "estatus",
+        "tienda_origen",
+        "tienda_destino",
+        "fecha_programada_traspaso",
+        "fecha_creacion",
+    )
+
+    search_fields = (
+        "folio",
+        "usuario_creador__username",
+        "tecnico_asignado__username",
+        "tienda_origen__nombre",
+        "tienda_origen__codigo_cr",
+        "tienda_destino__nombre",
+        "tienda_destino__codigo_cr",
+        "observaciones",
+    )
+
+    inlines = [DetalleOrdenTraspasoInline]
+    autocomplete_fields = ("tienda_origen", "tienda_destino")
+
     def get_readonly_fields(self, request, obj=None):
-        if es_superuser(request.user) or es_admin(request.user):
-            return (
-                "folio",
-                "fecha_creacion",
-                "fecha_recogida",
-                "fecha_recibida_central",
-                "fecha_completada",
-            )
-
-        if es_instalador(request.user):
-            return (
-                "folio",
-                "fecha_creacion",
-                "fecha_recogida",
-                "fecha_recibida_central",
-                "fecha_completada",
-                "usuario_creador",
-                "tecnico_asignado",
-                "motivo_baja",
-                "motivo_detalle",
-                "tienda_central",
-                "fecha_programada_recoleccion",
-            )
-
-        return (
+        base = (
             "folio",
             "fecha_creacion",
-            "fecha_recogida",
-            "fecha_recibida_central",
+            "fecha_salida",
+            "fecha_recepcion",
             "fecha_completada",
         )
+
+        if obj:
+            base = base + ("usuario_creador",)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return base
+
+        if es_instalador(request.user):
+            return base + (
+                "tecnico_asignado",
+                "tienda_origen",
+                "tienda_destino",
+                "fecha_programada_traspaso",
+            )
+
+        return base
+
+    def get_fieldsets(self, request, obj=None):
+        return (
+            ("Información general", {
+                "fields": (
+                    "folio",
+                    "estatus",
+                )
+            }),
+            ("Asignación", {
+                "fields": (
+                    "tecnico_asignado",
+                ) if obj is None else (
+                    "usuario_creador",
+                    "tecnico_asignado",
+                )
+            }),
+            ("Ubicación", {
+                "fields": (
+                    "tienda_origen",
+                    "tienda_destino",
+                )
+            }),
+            ("Fechas", {
+                "fields": (
+                    "fecha_programada_traspaso",
+                    "fecha_salida",
+                    "fecha_recepcion",
+                    "fecha_completada",
+                    "fecha_creacion",
+                )
+            }),
+            ("Otros", {
+                "fields": (
+                    "observaciones",
+                )
+            }),
+        )
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return qs
+
+        if es_instalador(request.user):
+            return qs.filter(tecnico_asignado=request.user)
+
+        return qs.none()
+
+    def has_module_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user) or es_instalador(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return True
+
+        if es_instalador(request.user):
+            if obj is None:
+                return True
+            return obj.tecnico_asignado_id == request.user.id
+
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return True
+
+        if es_instalador(request.user):
+            if obj is None:
+                return True
+            return obj.tecnico_asignado_id == request.user.id
+
+        return False
+
+    def has_add_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return es_superuser(request.user) or es_admin(request.user)
 
     def get_inline_instances(self, request, obj=None):
         if obj is None and es_instalador(request.user):
             return []
         return super().get_inline_instances(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        if not change and not obj.usuario_creador_id:
+            obj.usuario_creador = request.user
+        super().save_model(request, obj, form, change)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "tecnico_asignado":

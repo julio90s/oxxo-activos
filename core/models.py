@@ -787,3 +787,371 @@ class DetalleOrdenTrabajoBaja(models.Model):
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
+
+class OrdenTrabajoTraspaso(models.Model):
+    ESTATUS_CREADA = "CREADA"
+    ESTATUS_ASIGNADA = "ASIGNADA"
+    ESTATUS_EN_TRANSITO = "EN_TRANSITO"
+    ESTATUS_COMPLETADA = "COMPLETADA"
+    ESTATUS_CANCELADA = "CANCELADA"
+
+    ESTATUS_CHOICES = [
+        (ESTATUS_CREADA, "Creada"),
+        (ESTATUS_ASIGNADA, "Asignada"),
+        (ESTATUS_EN_TRANSITO, "En tránsito"),
+        (ESTATUS_COMPLETADA, "Completada"),
+        (ESTATUS_CANCELADA, "Cancelada"),
+    ]
+
+    folio = models.CharField(max_length=30, unique=True, blank=True)
+    estatus = models.CharField(
+        max_length=20,
+        choices=ESTATUS_CHOICES,
+        default=ESTATUS_CREADA
+    )
+
+    usuario_creador = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="ordenes_traspaso_creadas"
+    )
+    tecnico_asignado = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="ordenes_traspaso_asignadas",
+        blank=True,
+        null=True
+    )
+
+    tienda_origen = models.ForeignKey(
+        Tienda,
+        on_delete=models.PROTECT,
+        related_name="traspasos_como_origen"
+    )
+    tienda_destino = models.ForeignKey(
+        Tienda,
+        on_delete=models.PROTECT,
+        related_name="traspasos_como_destino"
+    )
+
+    fecha_programada_traspaso = models.DateField(blank=True, null=True)
+    fecha_salida = models.DateTimeField(blank=True, null=True)
+    fecha_recepcion = models.DateTimeField(blank=True, null=True)
+    fecha_completada = models.DateTimeField(blank=True, null=True)
+
+    observaciones = models.TextField(blank=True, null=True)
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Orden de traspaso"
+        verbose_name_plural = "Órdenes de traspaso"
+        ordering = ["-fecha_creacion"]
+
+    def __str__(self):
+        return f"{self.folio or 'SIN-FOLIO'} - {self.tienda_origen} -> {self.tienda_destino}"
+
+    def clean(self):
+        super().clean()
+
+        if self.tienda_origen_id and self.tienda_destino_id:
+            if self.tienda_origen_id == self.tienda_destino_id:
+                raise ValidationError({
+                    "tienda_destino": "La tienda destino no puede ser la misma que la tienda origen."
+                })
+
+        if self.estatus in [self.ESTATUS_ASIGNADA, self.ESTATUS_EN_TRANSITO] and not self.tecnico_asignado:
+            raise ValidationError({
+                "tecnico_asignado": "Debes asignar un técnico antes de avanzar la orden."
+            })
+
+        if self.pk:
+            anterior = OrdenTrabajoTraspaso.objects.get(pk=self.pk)
+
+            transiciones_validas = {
+                self.ESTATUS_CREADA: [self.ESTATUS_ASIGNADA, self.ESTATUS_CANCELADA],
+                self.ESTATUS_ASIGNADA: [self.ESTATUS_EN_TRANSITO, self.ESTATUS_CANCELADA],
+                self.ESTATUS_EN_TRANSITO: [self.ESTATUS_COMPLETADA, self.ESTATUS_CANCELADA],
+                self.ESTATUS_COMPLETADA: [],
+                self.ESTATUS_CANCELADA: [],
+            }
+
+            if anterior.estatus != self.estatus:
+                if self.estatus not in transiciones_validas.get(anterior.estatus, []):
+                    raise ValidationError({
+                        "estatus": (
+                            f"No se permite cambiar una orden de "
+                            f"'{anterior.estatus}' a '{self.estatus}'."
+                        )
+                    })
+
+        if self.estatus == self.ESTATUS_COMPLETADA and self.pk and not self.detalles_traspaso.exists():
+            raise ValidationError({
+                "estatus": "No puedes completar una orden de traspaso sin activos en el detalle."
+            })
+
+    def _registrar_log_auditoria(self, accion):
+        try:
+            LogAuditoria = apps.get_model("core", "LogAuditoria")
+        except LookupError:
+            return
+
+        payload = {}
+        campos = {f.name for f in LogAuditoria._meta.fields}
+
+        if "usuario" in campos:
+            payload["usuario"] = self.usuario_creador
+        if "accion" in campos:
+            payload["accion"] = accion
+        if "entidad" in campos:
+            payload["entidad"] = "OrdenTrabajoTraspaso"
+        if "detalle" in campos:
+            payload["detalle"] = (
+                f"{self.folio} - {self.estatus} - "
+                f"{self.tienda_origen} -> {self.tienda_destino}"
+            )
+        if "fecha_evento" in campos:
+            payload["fecha_evento"] = timezone.now()
+
+        try:
+            if payload:
+                LogAuditoria.objects.create(**payload)
+        except Exception:
+            pass
+
+    def _aplicar_logica_activos(self):
+        detalles = self.detalles_traspaso.select_related("activo").all()
+
+        for detalle in detalles:
+            activo = detalle.activo
+            campos_a_guardar = []
+
+            if self.estatus in [self.ESTATUS_ASIGNADA, self.ESTATUS_EN_TRANSITO]:
+                if activo.estatus != Activo.ESTATUS_ASIGNADO:
+                    activo.estatus = Activo.ESTATUS_ASIGNADO
+                    campos_a_guardar.append("estatus")
+
+            elif self.estatus == self.ESTATUS_COMPLETADA:
+                if activo.ubicacion_id != self.tienda_destino_id:
+                    activo.ubicacion = self.tienda_destino
+                    campos_a_guardar.append("ubicacion")
+
+                if activo.estatus != Activo.ESTATUS_DISPONIBLE:
+                    activo.estatus = Activo.ESTATUS_DISPONIBLE
+                    campos_a_guardar.append("estatus")
+
+            elif self.estatus == self.ESTATUS_CANCELADA:
+                if activo.ubicacion_id != self.tienda_origen_id:
+                    activo.ubicacion = self.tienda_origen
+                    campos_a_guardar.append("ubicacion")
+
+                if activo.estatus != Activo.ESTATUS_DISPONIBLE:
+                    activo.estatus = Activo.ESTATUS_DISPONIBLE
+                    campos_a_guardar.append("estatus")
+
+            if campos_a_guardar:
+                activo.save(update_fields=campos_a_guardar)
+
+    def save(self, *args, **kwargs):
+        es_nueva = self.pk is None
+        estatus_anterior = None
+
+        if self.pk:
+            estatus_anterior = OrdenTrabajoTraspaso.objects.get(pk=self.pk).estatus
+
+        if not self.folio:
+            super().save(*args, **kwargs)
+            self.folio = f"OTT-{self.pk:05d}"
+            self.full_clean()
+            type(self).objects.filter(pk=self.pk).update(folio=self.folio)
+        else:
+            self.full_clean()
+            super().save(*args, **kwargs)
+
+        if estatus_anterior != self.estatus:
+            if self.estatus == self.ESTATUS_EN_TRANSITO and not self.fecha_salida:
+                self.fecha_salida = timezone.now()
+                type(self).objects.filter(pk=self.pk).update(fecha_salida=self.fecha_salida)
+
+            if self.estatus == self.ESTATUS_COMPLETADA:
+                ahora = timezone.now()
+
+                if not self.fecha_recepcion:
+                    self.fecha_recepcion = ahora
+
+                if not self.fecha_completada:
+                    self.fecha_completada = ahora
+
+                type(self).objects.filter(pk=self.pk).update(
+                    fecha_recepcion=self.fecha_recepcion,
+                    fecha_completada=self.fecha_completada
+                )
+
+            self._aplicar_logica_activos()
+            self._registrar_log_auditoria(
+                "CREACION_ORDEN_TRASPASO" if es_nueva else "CAMBIO_ESTATUS_ORDEN_TRASPASO"
+            )
+
+
+class DetalleOrdenTrabajoTraspaso(models.Model):
+    orden_traspaso = models.ForeignKey(
+        OrdenTrabajoTraspaso,
+        on_delete=models.CASCADE,
+        related_name="detalles_traspaso"
+    )
+    activo = models.ForeignKey(
+        Activo,
+        on_delete=models.PROTECT,
+        related_name="detalles_orden_traspaso"
+    )
+    observaciones = models.TextField(blank=True, null=True)
+
+    class Meta:
+        verbose_name = "Detalle de orden de traspaso"
+        verbose_name_plural = "Detalles de orden de traspaso"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["orden_traspaso", "activo"],
+                name="unique_activo_por_orden_traspaso"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.orden_traspaso.folio} - {self.activo.placa}"
+
+    def clean(self):
+        super().clean()
+
+        if not self.activo_id:
+            return
+
+        orden = getattr(self, "orden_traspaso", None)
+
+        if not orden:
+            return
+
+        if self.activo.estatus == Activo.ESTATUS_BAJA:
+            raise ValidationError({
+                "activo": "No se puede traspasar un activo dado de baja."
+            })
+
+        if self.activo.estatus == Activo.ESTATUS_INACTIVO:
+            raise ValidationError({
+                "activo": "No se puede traspasar un activo inactivo o en mantenimiento."
+            })
+
+        if orden.tienda_origen_id and self.activo.ubicacion_id != orden.tienda_origen_id:
+            raise ValidationError({
+                "activo": (
+                    f"El activo {self.activo.placa} pertenece a "
+                    f"'{self.activo.ubicacion}' y no a la tienda origen seleccionada."
+                )
+            })
+
+        existe_misma_orden = DetalleOrdenTrabajoTraspaso.objects.filter(
+            orden_traspaso_id=self.orden_traspaso_id,
+            activo_id=self.activo_id
+        ).exclude(pk=self.pk).exists()
+
+        if existe_misma_orden:
+            raise ValidationError({
+                "activo": "Este activo ya fue agregado a esta orden de traspaso."
+            })
+
+        traspaso_activo = DetalleOrdenTrabajoTraspaso.objects.filter(
+            activo_id=self.activo_id,
+            orden_traspaso__estatus__in=[
+                OrdenTrabajoTraspaso.ESTATUS_CREADA,
+                OrdenTrabajoTraspaso.ESTATUS_ASIGNADA,
+                OrdenTrabajoTraspaso.ESTATUS_EN_TRANSITO,
+            ]
+        ).exclude(pk=self.pk)
+
+        if self.pk:
+            traspaso_activo = traspaso_activo.exclude(orden_traspaso_id=self.orden_traspaso_id)
+
+        if traspaso_activo.exists():
+            raise ValidationError({
+                "activo": "Este activo ya tiene una orden de traspaso activa."
+            })
+
+        mantenimiento_activo = OrdenTrabajoMantenimiento.objects.filter(
+            activo_id=self.activo_id,
+            estatus__in=[
+                OrdenTrabajoMantenimiento.ESTATUS_ASIGNADA,
+                OrdenTrabajoMantenimiento.ESTATUS_EN_REVISION,
+                OrdenTrabajoMantenimiento.ESTATUS_EN_MANTENIMIENTO,
+            ]
+        ).exists()
+
+        if mantenimiento_activo:
+            raise ValidationError({
+                "activo": "Este activo tiene una orden de mantenimiento activa."
+            })
+
+        baja_activa = DetalleOrdenTrabajoBaja.objects.filter(
+            activo_id=self.activo_id,
+            orden_baja__estatus__in=[
+                OrdenTrabajoBaja.ESTATUS_CREADA,
+                OrdenTrabajoBaja.ESTATUS_ASIGNADA,
+                OrdenTrabajoBaja.ESTATUS_RECOGIDA,
+                OrdenTrabajoBaja.ESTATUS_RECIBIDA_EN_CENTRAL,
+            ]
+        ).exclude(pk=self.pk)
+
+        if baja_activa.exists():
+            raise ValidationError({
+                "activo": "Este activo tiene una orden de baja activa."
+            })
+
+        instalacion_activa = DetalleOrdenInstalacion.objects.filter(
+            activo_id=self.activo_id,
+            orden_instalacion__estatus__in=[
+                OrdenTrabajoInstalacion.ESTATUS_ASIGNADA,
+                OrdenTrabajoInstalacion.ESTATUS_EN_PROCESO,
+            ]
+        ).exclude(pk=self.pk)
+
+        if instalacion_activa.exists():
+            raise ValidationError({
+                "activo": "Este activo tiene una orden de instalación activa."
+            })
+
+        if self.activo.estatus == Activo.ESTATUS_ASIGNADO:
+            detalle_actual = DetalleOrdenTrabajoTraspaso.objects.filter(
+                pk=self.pk,
+                activo_id=self.activo_id
+            ).exists() if self.pk else False
+
+            if not detalle_actual:
+                raise ValidationError({
+                    "activo": "Este activo ya está asignado a otro proceso activo."
+                })
+
+    def save(self, *args, **kwargs):
+        es_nuevo = self.pk is None
+
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+        if es_nuevo and self.activo.estatus != Activo.ESTATUS_ASIGNADO:
+            self.activo.estatus = Activo.ESTATUS_ASIGNADO
+            self.activo.save(update_fields=["estatus"])
+
+    def delete(self, *args, **kwargs):
+        activo = self.activo
+        orden = self.orden_traspaso
+
+        super().delete(*args, **kwargs)
+
+        if orden.estatus in [
+            OrdenTrabajoTraspaso.ESTATUS_CREADA,
+            OrdenTrabajoTraspaso.ESTATUS_ASIGNADA,
+            OrdenTrabajoTraspaso.ESTATUS_EN_TRANSITO,
+        ]:
+            activo.estatus = Activo.ESTATUS_DISPONIBLE
+
+            if orden.tienda_origen_id and activo.ubicacion_id != orden.tienda_origen_id:
+                activo.ubicacion = orden.tienda_origen
+                activo.save(update_fields=["estatus", "ubicacion"])
+            else:
+                activo.save(update_fields=["estatus"])
