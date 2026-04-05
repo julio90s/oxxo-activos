@@ -259,40 +259,53 @@ class DetalleOrdenInstalacion(models.Model):
 
     def __str__(self):
         return f"{self.orden_instalacion.folio} - {self.activo.placa}"
-
+####
     def clean(self):
-        from django.core.exceptions import ValidationError
+        super().clean()
 
-        detalle_existente = None
-        if self.pk:
-            detalle_existente = DetalleOrdenInstalacion.objects.filter(pk=self.pk).first()
+        if not self.activo_id:
+            return
 
-        # Caso 1:
-        # Si el detalle ya existe y el activo no cambió, permitir aunque esté ASIGNADO
-        if detalle_existente and detalle_existente.activo_id == self.activo_id:
-            pass
+        orden = getattr(self, "orden_instalacion", None)
 
-        # Caso 2:
-        # Si el activo ya está ligado a esta misma orden, permitirlo
-        elif DetalleOrdenInstalacion.objects.filter(
-            orden_instalacion=self.orden_instalacion,
-            activo=self.activo
-        ).exclude(pk=self.pk).exists():
-            pass
+    # Validar que el activo pertenezca a la tienda de origen seleccionada
+        if orden and orden.tienda_origen_id and self.activo.ubicacion_id != orden.tienda_origen_id:
+            raise ValidationError({
+                "activo": (
+                    f"El activo {self.activo.placa} está en "
+                    f"'{self.activo.ubicacion}', no en la tienda de origen seleccionada."
+                )
+            })
 
-        # Caso 3:
-        # Si es un activo nuevo en la orden, sí debe estar DISPONIBLE
-        elif self.activo.estatus != Activo.ESTATUS_DISPONIBLE:
-            raise ValidationError(
-                f"El activo {self.activo.placa} no está disponible para asignarse."
-            )
+    # Si la orden aún no está guardada, solo validar disponibilidad
+        if not self.orden_instalacion_id:
+            if self.activo.estatus != Activo.ESTATUS_DISPONIBLE:
+                raise ValidationError({
+                    "activo": f"El activo {self.activo} no está disponible."
+                })
+            return
 
-        # Validar que el activo pertenezca a la tienda origen de la orden
-        if self.activo.ubicacion != self.orden_instalacion.tienda_origen:
-            raise ValidationError(
-                f"El activo {self.activo.placa} no pertenece a la tienda de origen seleccionada en la orden."
-            )
+        existe = DetalleOrdenInstalacion.objects.filter(
+            orden_instalacion_id=self.orden_instalacion_id,
+            activo_id=self.activo_id
+        ).exclude(pk=self.pk).exists()
 
+        if existe:
+            raise ValidationError({
+                "activo": "Este activo ya fue agregado a esta orden."
+            })
+
+        if self.activo.estatus != Activo.ESTATUS_DISPONIBLE:
+            detalle_actual = DetalleOrdenInstalacion.objects.filter(
+                pk=self.pk,
+                activo_id=self.activo_id
+            ).exists() if self.pk else False
+
+            if not detalle_actual:
+                raise ValidationError({
+                    "activo": f"El activo {self.activo} no está disponible."
+                })
+###
     def save(self, *args, **kwargs):
         es_nuevo = self.pk is None
 

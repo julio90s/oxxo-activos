@@ -1,11 +1,32 @@
+# core/admin.py
+
 from django.contrib import admin
+from django.contrib.auth import get_user_model
+
 from .models import (
     Tienda,
     Activo,
     PerfilUsuario,
     OrdenTrabajoInstalacion,
-    DetalleOrdenInstalacion
+    DetalleOrdenInstalacion,
 )
+
+from .admin_permissions import (
+    es_superuser,
+    es_admin,
+    es_instalador,
+    solo_admin_modulo,
+    puede_ver_orden,
+    puede_editar_orden,
+    puede_crear_orden,
+    puede_eliminar_orden,
+    puede_ver_detalle,
+    puede_editar_detalle,
+)
+
+from .admin_inlines import DetalleOrdenInline
+
+User = get_user_model()
 
 
 # ==============================
@@ -17,6 +38,21 @@ class TiendaAdmin(admin.ModelAdmin):
     search_fields = ("codigo_cr", "nombre", "plaza", "ciudad", "estado")
     list_filter = ("plaza", "estado")
 
+    def has_module_permission(self, request):
+        return solo_admin_modulo(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
+
+    def has_add_permission(self, request):
+        return solo_admin_modulo(request.user)
+
+    def has_change_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
+
 
 # ==============================
 # ACTIVO
@@ -26,6 +62,21 @@ class ActivoAdmin(admin.ModelAdmin):
     list_display = ("placa", "numero_serie", "tipo", "marca", "modelo", "estatus", "ubicacion")
     search_fields = ("placa", "numero_serie", "tipo", "marca", "modelo", "ubicacion__nombre", "ubicacion__codigo_cr")
     list_filter = ("estatus", "ubicacion", "tipo", "marca")
+
+    def has_module_permission(self, request):
+        return solo_admin_modulo(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
+
+    def has_add_permission(self, request):
+        return solo_admin_modulo(request.user)
+
+    def has_change_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
 
 
 # ==============================
@@ -37,32 +88,65 @@ class PerfilUsuarioAdmin(admin.ModelAdmin):
     list_filter = ("rol",)
     search_fields = ("usuario__username", "usuario__first_name", "usuario__last_name")
 
+    def has_module_permission(self, request):
+        return solo_admin_modulo(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
+
+    def has_add_permission(self, request):
+        return solo_admin_modulo(request.user)
+
+    def has_change_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return solo_admin_modulo(request.user)
+
 
 # ==============================
-# DETALLE INLINE
+# DETALLE ORDEN
 # ==============================
-class DetalleOrdenInline(admin.TabularInline):
-    model = DetalleOrdenInstalacion
-    extra = 1
-    autocomplete_fields = ["activo"]
+@admin.register(DetalleOrdenInstalacion)
+class DetalleOrdenInstalacionAdmin(admin.ModelAdmin):
+    list_display = ("orden_instalacion", "activo")
+    search_fields = ("orden_instalacion__folio", "activo__placa", "activo__numero_serie")
+    autocomplete_fields = ("orden_instalacion", "activo")
 
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        if db_field.name == "activo":
-            orden_id = request.resolver_match.kwargs.get("object_id")
-            queryset = Activo.objects.filter(estatus=Activo.ESTATUS_DISPONIBLE)
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
 
-            if orden_id:
-                queryset = Activo.objects.filter(
-                    pk__in=Activo.objects.filter(estatus=Activo.ESTATUS_DISPONIBLE).values_list("pk", flat=True)
-                ) | Activo.objects.filter(
-                    detalles_orden__orden_instalacion_id=orden_id
-                )
+        if es_superuser(request.user) or es_admin(request.user):
+            return qs
 
-                queryset = queryset.distinct()
+        if es_instalador(request.user):
+            return qs.filter(orden_instalacion__usuario_instalador=request.user)
 
-            kwargs["queryset"] = queryset.order_by("placa")
+        return qs.none()
 
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+    def has_module_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user) or es_instalador(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return puede_ver_detalle(request.user, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return puede_editar_detalle(request.user, obj)
+
+    def has_add_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return es_superuser(request.user) or es_admin(request.user)
+
+    def get_readonly_fields(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return ()
+
+        if es_instalador(request.user):
+            return ("orden_instalacion", "activo")
+
+        return ("orden_instalacion", "activo")
 
 
 # ==============================
@@ -103,7 +187,8 @@ class OrdenTrabajoInstalacionAdmin(admin.ModelAdmin):
 
     readonly_fields = ("folio", "fecha_creacion")
 
-    autocomplete_fields = ("usuario_creador", "usuario_instalador", "tienda_origen", "tienda_destino")
+    #autocomplete_fields = ("usuario_creador", "usuario_instalador", "tienda_origen", "tienda_destino")
+    autocomplete_fields = ("tienda_origen", "tienda_destino")
 
     fieldsets = (
         ("Información general", {
@@ -138,3 +223,55 @@ class OrdenTrabajoInstalacionAdmin(admin.ModelAdmin):
             )
         }),
     )
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+
+        if es_superuser(request.user) or es_admin(request.user):
+            return qs
+
+        if es_instalador(request.user):
+            return qs.filter(usuario_instalador=request.user)
+
+        return qs.none()
+
+    def has_module_permission(self, request):
+        return es_superuser(request.user) or es_admin(request.user) or es_instalador(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return puede_ver_orden(request.user, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return puede_editar_orden(request.user, obj)
+
+    def has_add_permission(self, request):
+        return puede_crear_orden(request.user)
+
+    def has_delete_permission(self, request, obj=None):
+        return puede_eliminar_orden(request.user)
+
+    def get_readonly_fields(self, request, obj=None):
+        if es_superuser(request.user) or es_admin(request.user):
+            return ("folio", "fecha_creacion")
+
+        if es_instalador(request.user):
+            return (
+                "folio",
+                "fecha_creacion",
+                "usuario_creador",
+                "usuario_instalador",
+                "tienda_origen",
+                "tienda_destino",
+                "prioridad",
+            )
+
+        return ("folio", "fecha_creacion")
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "usuario_instalador":
+            if es_instalador(request.user):
+                kwargs["queryset"] = User.objects.filter(pk=request.user.pk)
+            elif es_admin(request.user) or es_superuser(request.user):
+                kwargs["queryset"] = User.objects.filter(perfil__rol="INSTALADOR").distinct()
+
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
