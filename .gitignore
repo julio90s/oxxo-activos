@@ -1,0 +1,39 @@
+# Entorno virtual
+venv/
+env/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Base de datos
+db.sqlite3
+
+# Variables de entorno
+.env
+
+# Archivos de sistema
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Archivos de migración compilados
+*.sqlite3
+
+# Static files (si los generas con collectstatic)
+staticfiles/
+
+# IDEs
+.vscode/
+.idea/
+
+# Node (por si usas frontend)
+node_modules/
+
+# C# / Visual Studio (por si mezclas proyectos)
+bin/
+obj/
