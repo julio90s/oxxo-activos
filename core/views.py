@@ -5,11 +5,15 @@ from django.contrib.auth import authenticate, login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.db.models import Q, Count
+from django.db import transaction
+
 from django.forms.models import model_to_dict
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from django.core.exceptions import ValidationError
+
 
 # Python estándar
 from datetime import timedelta
@@ -21,6 +25,7 @@ from .forms import (
     TiendaForm,
     OrdenTrabajoInstalacionForm,
     OrdenTrabajoMantenimientoForm,
+    OrdenTrabajoBajaForm,
 )
 from .models import (
     Activo,
@@ -1977,3 +1982,496 @@ def orden_mantenimiento_editar(request, orden_id):
 
     return render(request, "core/ordenes_mantenimiento/form.html", context)
 
+# ============================================================
+# ÓRDENES DE BAJA
+# ============================================================
+
+def _puede_ver_orden_baja(usuario, orden):
+    if usuario.is_superuser or es_admin(usuario):
+        return True
+
+    if es_instalador(usuario):
+        if orden is None:
+            return True
+        return orden.tecnico_asignado_id == usuario.id
+
+    return False
+
+
+def _puede_editar_orden_baja(usuario, orden):
+    if usuario.is_superuser or es_admin(usuario):
+        return True
+
+    if es_instalador(usuario):
+        if orden is None:
+            return True
+        return orden.tecnico_asignado_id == usuario.id
+
+    return False
+
+
+def _puede_crear_orden_baja(usuario):
+    return usuario.is_superuser or es_admin(usuario)
+
+
+def _orden_baja_audit_payload(orden):
+    return {
+        "folio": orden.folio,
+        "estatus": orden.estatus,
+        "motivo_baja": orden.motivo_baja,
+        "motivo_detalle": orden.motivo_detalle,
+        "usuario_creador": orden.usuario_creador.username if orden.usuario_creador else None,
+        "tecnico_asignado": orden.tecnico_asignado.username if orden.tecnico_asignado else None,
+        "tienda_central": str(orden.tienda_central) if orden.tienda_central else None,
+        "fecha_programada_recoleccion": (
+            orden.fecha_programada_recoleccion.isoformat()
+            if orden.fecha_programada_recoleccion else None
+        ),
+        "fecha_recogida": (
+            orden.fecha_recogida.isoformat()
+            if orden.fecha_recogida else None
+        ),
+        "fecha_recibida_central": (
+            orden.fecha_recibida_central.isoformat()
+            if orden.fecha_recibida_central else None
+        ),
+        "fecha_completada": (
+            orden.fecha_completada.isoformat()
+            if orden.fecha_completada else None
+        ),
+        "observaciones": orden.observaciones,
+    }
+
+
+def _registrar_log_orden_baja(
+    usuario,
+    accion,
+    orden,
+    detalle,
+    valor_anterior=None,
+    valor_nuevo=None,
+    observaciones="",
+):
+    LogAuditoria.objects.create(
+        usuario=usuario,
+        accion=accion,
+        entidad="OrdenTrabajoBaja",
+        entidad_id=orden.pk,
+        referencia=orden.folio,
+        detalle=detalle,
+        valor_anterior=valor_anterior,
+        valor_nuevo=valor_nuevo,
+        observaciones=observaciones or None,
+    )
+
+
+def _registrar_log_detalle_baja(usuario, accion, orden, activo, detalle_texto):
+    LogAuditoria.objects.create(
+        usuario=usuario,
+        accion=accion,
+        entidad="DetalleOrdenTrabajoBaja",
+        entidad_id=orden.pk,
+        referencia=f"{orden.folio} - {activo.placa}",
+        detalle=detalle_texto,
+        valor_nuevo={
+            "orden": orden.folio,
+            "activo": activo.placa,
+        },
+    )
+
+
+@login_required
+def ordenes_baja_lista(request):
+    user = request.user
+
+    if not (es_admin(user) or es_instalador(user) or user.is_superuser):
+        return redirect("dashboard")
+
+    q = request.GET.get("q", "").strip()
+    folio = request.GET.get("folio", "").strip()
+    estatus = request.GET.get("estatus", "").strip()
+    motivo_baja = request.GET.get("motivo_baja", "").strip()
+    tecnico_asignado = request.GET.get("tecnico_asignado", "").strip()
+    activo = request.GET.get("activo", "").strip()
+    tienda = request.GET.get("tienda", "").strip()
+    fecha_desde = request.GET.get("fecha_desde", "").strip()
+    fecha_hasta = request.GET.get("fecha_hasta", "").strip()
+    solo_activas = request.GET.get("activas", "").strip()
+    solo_completadas = request.GET.get("completadas", "").strip()
+    solo_canceladas = request.GET.get("canceladas", "").strip()
+    solo_mias = request.GET.get("mias", "").strip()
+
+    ordenes = OrdenTrabajoBaja.objects.select_related(
+        "usuario_creador",
+        "tecnico_asignado",
+        "tienda_central",
+    ).prefetch_related(
+        "detalles_baja",
+        "detalles_baja__activo",
+    ).annotate(
+        total_activos=Count("detalles_baja", distinct=True)
+    ).order_by("-fecha_creacion")
+
+    if es_instalador(user):
+        ordenes = ordenes.filter(tecnico_asignado=user)
+
+    if q:
+        ordenes = ordenes.filter(
+            Q(folio__icontains=q)
+            | Q(motivo_detalle__icontains=q)
+            | Q(observaciones__icontains=q)
+            | Q(usuario_creador__username__icontains=q)
+            | Q(tecnico_asignado__username__icontains=q)
+            | Q(tienda_central__nombre__icontains=q)
+            | Q(detalles_baja__activo__placa__icontains=q)
+            | Q(detalles_baja__activo__numero_serie__icontains=q)
+        )
+
+    if folio:
+        ordenes = ordenes.filter(folio__icontains=folio)
+
+    if estatus:
+        ordenes = ordenes.filter(estatus=estatus)
+
+    if motivo_baja:
+        ordenes = ordenes.filter(motivo_baja=motivo_baja)
+
+    if tecnico_asignado:
+        ordenes = ordenes.filter(tecnico_asignado_id=tecnico_asignado)
+
+    if activo:
+        ordenes = ordenes.filter(
+            Q(detalles_baja__activo__placa__icontains=activo)
+            | Q(detalles_baja__activo__numero_serie__icontains=activo)
+        )
+
+    if tienda:
+        ordenes = ordenes.filter(tienda_central_id=tienda)
+
+    if fecha_desde:
+        ordenes = ordenes.filter(fecha_creacion__date__gte=fecha_desde)
+
+    if fecha_hasta:
+        ordenes = ordenes.filter(fecha_creacion__date__lte=fecha_hasta)
+
+    if solo_activas:
+        ordenes = ordenes.filter(
+            estatus__in=[
+                OrdenTrabajoBaja.ESTATUS_CREADA,
+                OrdenTrabajoBaja.ESTATUS_ASIGNADA,
+                OrdenTrabajoBaja.ESTATUS_RECOGIDA,
+                OrdenTrabajoBaja.ESTATUS_RECIBIDA_EN_CENTRAL,
+            ]
+        )
+
+    if solo_completadas:
+        ordenes = ordenes.filter(estatus=OrdenTrabajoBaja.ESTATUS_COMPLETADA)
+
+    if solo_canceladas:
+        ordenes = ordenes.filter(estatus=OrdenTrabajoBaja.ESTATUS_CANCELADA)
+
+    if solo_mias and es_instalador(user):
+        ordenes = ordenes.filter(tecnico_asignado=user)
+
+    ordenes = list(ordenes.distinct())
+
+    for orden in ordenes:
+        primer_detalle = orden.detalles_baja.first()
+        orden.primer_activo_resumen = primer_detalle.activo if primer_detalle else None
+
+    base_kpis = OrdenTrabajoBaja.objects.all()
+    if es_instalador(user):
+        base_kpis = base_kpis.filter(tecnico_asignado=user)
+
+    context = {
+        "titulo_dashboard": "Órdenes de baja",
+        "es_admin": es_admin(user) or user.is_superuser,
+        "es_instalador": es_instalador(user),
+        "ordenes": ordenes,
+        "total_ordenes": base_kpis.count(),
+        "ordenes_activas": base_kpis.filter(
+            estatus__in=[
+                OrdenTrabajoBaja.ESTATUS_CREADA,
+                OrdenTrabajoBaja.ESTATUS_ASIGNADA,
+                OrdenTrabajoBaja.ESTATUS_RECOGIDA,
+                OrdenTrabajoBaja.ESTATUS_RECIBIDA_EN_CENTRAL,
+            ]
+        ).count(),
+        "ordenes_completadas": base_kpis.filter(
+            estatus=OrdenTrabajoBaja.ESTATUS_COMPLETADA
+        ).count(),
+        "ordenes_canceladas": base_kpis.filter(
+            estatus=OrdenTrabajoBaja.ESTATUS_CANCELADA
+        ).count(),
+        "tecnicos": User.objects.filter(
+            perfil__rol=PerfilUsuario.ROL_INSTALADOR
+        ).order_by("username").distinct(),
+        "tiendas": Tienda.objects.all().order_by("nombre"),
+        "estatus_choices": OrdenTrabajoBaja.ESTATUS_CHOICES,
+        "motivo_choices": OrdenTrabajoBaja.MOTIVO_CHOICES,
+    }
+
+    return render(request, "core/ordenes_baja/lista.html", context)
+
+
+@login_required
+def orden_baja_detalle(request, orden_id):
+    user = request.user
+
+    orden = get_object_or_404(
+        OrdenTrabajoBaja.objects.select_related(
+            "usuario_creador",
+            "tecnico_asignado",
+            "tienda_central",
+        ),
+        pk=orden_id
+    )
+
+    if not _puede_ver_orden_baja(user, orden):
+        return redirect("dashboard")
+
+    detalles = orden.detalles_baja.select_related(
+        "activo",
+        "activo__ubicacion",
+    ).order_by("activo__placa")
+
+    historial = LogAuditoria.objects.filter(
+        Q(entidad="OrdenTrabajoBaja", entidad_id=orden.id)
+        | Q(referencia=orden.folio)
+        | Q(referencia__icontains=orden.folio)
+        | Q(entidad="DetalleOrdenTrabajoBaja", entidad_id=orden.id)
+        | Q(entidad="Activo", entidad_id__in=detalles.values_list("activo_id", flat=True))
+    ).order_by("-fecha_evento")
+
+    total_activos = detalles.count()
+    activos_baja = detalles.filter(activo__estatus=Activo.ESTATUS_BAJA).count()
+    activos_asignados = detalles.filter(activo__estatus=Activo.ESTATUS_ASIGNADO).count()
+    activos_disponibles = detalles.filter(activo__estatus=Activo.ESTATUS_DISPONIBLE).count()
+    ultima_actividad = historial.first()
+
+    context = {
+        "titulo_dashboard": f"Orden {orden.folio}",
+        "es_admin": es_admin(user) or user.is_superuser,
+        "es_instalador": es_instalador(user),
+        "orden": orden,
+        "detalles": detalles,
+        "historial": historial,
+        "total_activos": total_activos,
+        "activos_baja": activos_baja,
+        "activos_asignados": activos_asignados,
+        "activos_disponibles": activos_disponibles,
+        "ultima_actividad": ultima_actividad,
+        "puede_editar": _puede_editar_orden_baja(user, orden),
+    }
+
+    return render(request, "core/ordenes_baja/detalle.html", context)
+
+
+@login_required
+def orden_baja_crear(request):
+    user = request.user
+
+    if not _puede_crear_orden_baja(user):
+        return redirect("dashboard")
+
+    if request.method == "POST":
+        form = OrdenTrabajoBajaForm(request.POST, request_user=user)
+
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    activos = list(form.cleaned_data.get("activos", []))
+
+                    orden = form.save(commit=False)
+                    orden.usuario_creador = user
+                    orden.save()
+
+                    for activo in activos:
+                        detalle = DetalleOrdenTrabajoBaja(
+                            orden_baja=orden,
+                            activo=activo,
+                        )
+                        detalle.save()
+
+                        _registrar_log_detalle_baja(
+                            user,
+                            LogAuditoria.ACCION_AGREGAR_DETALLE,
+                            orden,
+                            activo,
+                            f"Se agregó el activo {activo.placa} a la orden de baja {orden.folio}."
+                        )
+
+                    _registrar_log_orden_baja(
+                        user,
+                        LogAuditoria.ACCION_CREACION,
+                        orden,
+                        f"Se creó la orden de baja {orden.folio}.",
+                        valor_nuevo=_orden_baja_audit_payload(orden),
+                        observaciones="Creación desde frontend de órdenes de baja.",
+                    )
+
+                messages.success(request, f"Orden {orden.folio} creada correctamente.")
+                return redirect("orden_baja_detalle", orden_id=orden.id)
+
+            except ValidationError as e:
+                if hasattr(e, "message_dict"):
+                    if "activo" in e.message_dict:
+                        for error in e.message_dict["activo"]:
+                            form.add_error("activos", error)
+                    else:
+                        for campo, errores in e.message_dict.items():
+                            for error in errores:
+                                if campo in form.fields:
+                                    form.add_error(campo, error)
+                                else:
+                                    form.add_error(None, error)
+                else:
+                    for error in e.messages:
+                        form.add_error(None, error)
+
+                messages.error(request, "No se pudo crear la orden. Revisa los activos seleccionados.")
+
+        else:
+            messages.error(request, "No se pudo crear la orden. Revisa los campos.")
+    else:
+        form = OrdenTrabajoBajaForm(request_user=user)
+
+    context = {
+        "titulo_dashboard": "Nueva orden de baja",
+        "es_admin": es_admin(user) or user.is_superuser,
+        "es_instalador": es_instalador(user),
+        "form": form,
+        "modo_edicion": False,
+        "orden": None,
+    }
+
+    return render(request, "core/ordenes_baja/form.html", context)
+
+
+@login_required
+def orden_baja_editar(request, orden_id):
+    user = request.user
+
+    orden = get_object_or_404(
+        OrdenTrabajoBaja.objects.select_related(
+            "usuario_creador",
+            "tecnico_asignado",
+            "tienda_central",
+        ),
+        pk=orden_id
+    )
+
+    if not _puede_editar_orden_baja(user, orden):
+        return redirect("dashboard")
+
+    valor_anterior = _orden_baja_audit_payload(orden)
+    activos_anteriores = list(orden.detalles_baja.values_list("activo_id", flat=True))
+
+    if request.method == "POST":
+        form = OrdenTrabajoBajaForm(
+            request.POST,
+            instance=orden,
+            request_user=user,
+        )
+
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    activos_nuevos = list(form.cleaned_data.get("activos", []))
+
+                    orden = form.save()
+
+                    activos_nuevos_ids = [activo.id for activo in activos_nuevos]
+
+                    ids_agregar = set(activos_nuevos_ids) - set(activos_anteriores)
+                    ids_quitar = set(activos_anteriores) - set(activos_nuevos_ids)
+
+                    if ids_quitar:
+                        detalles_quitar = DetalleOrdenTrabajoBaja.objects.filter(
+                            orden_baja=orden,
+                            activo_id__in=ids_quitar
+                        ).select_related("activo")
+
+                        for detalle in detalles_quitar:
+                            activo = detalle.activo
+                            detalle.delete()
+
+                            LogAuditoria.objects.create(
+                                usuario=user,
+                                accion=LogAuditoria.ACCION_ELIMINAR_DETALLE,
+                                entidad="DetalleOrdenTrabajoBaja",
+                                entidad_id=orden.pk,
+                                referencia=f"{orden.folio} - {activo.placa}",
+                                detalle=f"Se quitó el activo {activo.placa} de la orden de baja {orden.folio}.",
+                            )
+
+                    if ids_agregar:
+                        activos_agregar = Activo.objects.filter(id__in=ids_agregar)
+
+                        for activo in activos_agregar:
+                            detalle = DetalleOrdenTrabajoBaja(
+                                orden_baja=orden,
+                                activo=activo
+                            )
+                            detalle.save()
+
+                            _registrar_log_detalle_baja(
+                                user,
+                                LogAuditoria.ACCION_AGREGAR_DETALLE,
+                                orden,
+                                activo,
+                                f"Se agregó el activo {activo.placa} a la orden de baja {orden.folio}."
+                            )
+
+                    valor_nuevo = _orden_baja_audit_payload(orden)
+
+                    accion = LogAuditoria.ACCION_EDICION
+                    if valor_anterior.get("estatus") != valor_nuevo.get("estatus"):
+                        accion = LogAuditoria.ACCION_CAMBIO_ESTATUS
+
+                    _registrar_log_orden_baja(
+                        user,
+                        accion,
+                        orden,
+                        f"Se actualizó la orden de baja {orden.folio}.",
+                        valor_anterior=valor_anterior,
+                        valor_nuevo=valor_nuevo,
+                        observaciones="Edición desde frontend de órdenes de baja.",
+                    )
+
+                messages.success(request, f"Orden {orden.folio} actualizada correctamente.")
+                return redirect("orden_baja_detalle", orden_id=orden.id)
+
+            except ValidationError as e:
+                if hasattr(e, "message_dict"):
+                    if "activo" in e.message_dict:
+                        for error in e.message_dict["activo"]:
+                            form.add_error("activos", error)
+                    else:
+                        for campo, errores in e.message_dict.items():
+                            for error in errores:
+                                if campo in form.fields:
+                                    form.add_error(campo, error)
+                                else:
+                                    form.add_error(None, error)
+                else:
+                    for error in e.messages:
+                        form.add_error(None, error)
+
+                messages.error(request, "No se pudo actualizar la orden. Revisa los activos seleccionados.")
+
+        else:
+            messages.error(request, "No se pudo actualizar la orden. Revisa los campos.")
+    else:
+        form = OrdenTrabajoBajaForm(instance=orden, request_user=user)
+
+    context = {
+        "titulo_dashboard": f"Editar orden {orden.folio}",
+        "es_admin": es_admin(user) or user.is_superuser,
+        "es_instalador": es_instalador(user),
+        "form": form,
+        "modo_edicion": True,
+        "orden": orden,
+    }
+
+    return render(request, "core/ordenes_baja/form.html", context)

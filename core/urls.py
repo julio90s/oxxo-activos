@@ -38,6 +38,13 @@ urlpatterns = [
     path("ordenes-mantenimiento/<int:orden_id>/", views.orden_mantenimiento_detalle, name="orden_mantenimiento_detalle"),
     path("ordenes-mantenimiento/<int:orden_id>/editar/", views.orden_mantenimiento_editar, name="orden_mantenimiento_editar"),
 
+    # Órdenes de baja
+    path("ordenes-baja/", views.ordenes_baja_lista, name="ordenes_baja_lista"),
+    path("ordenes-baja/nueva/", views.orden_baja_crear, name="orden_baja_crear"),
+    path("ordenes-baja/<int:orden_id>/", views.orden_baja_detalle, name="orden_baja_detalle"),
+    path("ordenes-baja/<int:orden_id>/editar/", views.orden_baja_editar, name="orden_baja_editar"),
+
+
     # Sesión
     path("logout/", LogoutView.as_view(next_page="/"), name="logout"),
 ]

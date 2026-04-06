@@ -1,0 +1,280 @@
+{% extends "core/base.html" %}
+
+{% block title %}Detalle orden de baja | OXXO Activos{% endblock %}
+
+{% block content %}
+<div class="page-header page-header--between">
+    <div>
+        <h1>Orden de baja {{ orden.folio }}</h1>
+        <p>Consulta la información general, los activos relacionados y el historial de movimientos de la orden.</p>
+    </div>
+
+    <div class="page-header__actions">
+        <a href="{% url 'ordenes_baja_lista' %}" class="btn btn--ghost">Volver</a>
+
+        {% if puede_editar %}
+            <a href="{% url 'orden_baja_editar' orden.id %}" class="btn btn--primary">Editar orden</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span>Total de activos</span>
+        <strong>{{ total_activos }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Activos en baja</span>
+        <strong>{{ activos_baja }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Activos asignados</span>
+        <strong>{{ activos_asignados }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Activos disponibles</span>
+        <strong>{{ activos_disponibles }}</strong>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Resumen general</h2>
+    </div>
+
+    <div class="detail-grid">
+        <div class="detail-item">
+            <span>Folio</span>
+            <strong>{{ orden.folio }}</strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Estatus</span>
+            <strong>
+                {% if orden.estatus == "CREADA" %}
+                    <span class="badge badge-neutral">{{ orden.get_estatus_display|default:orden.estatus }}</span>
+                {% elif orden.estatus == "ASIGNADA" %}
+                    <span class="badge badge-asignado">{{ orden.get_estatus_display|default:orden.estatus }}</span>
+                {% elif orden.estatus == "RECOGIDA" or orden.estatus == "RECIBIDA_EN_CENTRAL" %}
+                    <span class="badge badge-mantenimiento">{{ orden.get_estatus_display|default:orden.estatus }}</span>
+                {% elif orden.estatus == "COMPLETADA" %}
+                    <span class="badge badge-disponible">{{ orden.get_estatus_display|default:orden.estatus }}</span>
+                {% elif orden.estatus == "CANCELADA" %}
+                    <span class="badge badge-baja">{{ orden.get_estatus_display|default:orden.estatus }}</span>
+                {% else %}
+                    <span class="badge badge-neutral">{{ orden.get_estatus_display|default:orden.estatus }}</span>
+                {% endif %}
+            </strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Motivo de baja</span>
+            <strong>{{ orden.get_motivo_baja_display|default:orden.motivo_baja|default:"-" }}</strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Usuario creador</span>
+            <strong>
+                {% if orden.usuario_creador %}
+                    {{ orden.usuario_creador.get_full_name|default:orden.usuario_creador.username }}
+                {% else %}
+                    -
+                {% endif %}
+            </strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Técnico asignado</span>
+            <strong>
+                {% if orden.tecnico_asignado %}
+                    {{ orden.tecnico_asignado.get_full_name|default:orden.tecnico_asignado.username }}
+                {% else %}
+                    Sin asignar
+                {% endif %}
+            </strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Tienda central</span>
+            <strong>
+                {% if orden.tienda_central %}
+                    {{ orden.tienda_central.nombre }}
+                {% else %}
+                    -
+                {% endif %}
+            </strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Fecha programada de recolección</span>
+            <strong>{{ orden.fecha_programada_recoleccion|date:"Y-m-d"|default:"-" }}</strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Fecha de recogida</span>
+            <strong>{{ orden.fecha_recogida|date:"Y-m-d H:i"|default:"-" }}</strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Fecha recibida en central</span>
+            <strong>{{ orden.fecha_recibida_central|date:"Y-m-d H:i"|default:"-" }}</strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Fecha completada</span>
+            <strong>{{ orden.fecha_completada|date:"Y-m-d H:i"|default:"-" }}</strong>
+        </div>
+
+        <div class="detail-item">
+            <span>Fecha de creación</span>
+            <strong>{{ orden.fecha_creacion|date:"Y-m-d H:i" }}</strong>
+        </div>
+
+        {% if ultima_actividad %}
+        <div class="detail-item">
+            <span>Última actividad</span>
+            <strong>{{ ultima_actividad.fecha_evento|date:"Y-m-d H:i" }}</strong>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Descripción y observaciones</h2>
+    </div>
+
+    <div class="detail-grid">
+        <div class="detail-item detail-item--full">
+            <span>Detalle del motivo</span>
+            <p>{{ orden.motivo_detalle|default:"Sin detalle registrado." }}</p>
+        </div>
+
+        <div class="detail-item detail-item--full">
+            <span>Observaciones</span>
+            <p>{{ orden.observaciones|default:"Sin observaciones registradas." }}</p>
+        </div>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Activos relacionados</h2>
+    </div>
+
+    <div class="table-wrapper">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Placa</th>
+                    <th>Número de serie</th>
+                    <th>Tipo</th>
+                    <th>Marca / Modelo</th>
+                    <th>Estatus</th>
+                    <th>Ubicación actual</th>
+                    <th>Acción</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for detalle in detalles %}
+                <tr>
+                    <td>{{ detalle.activo.placa }}</td>
+                    <td>{{ detalle.activo.numero_serie|default:"-" }}</td>
+                    <td>{{ detalle.activo.tipo|default:"-" }}</td>
+                    <td>
+                        {{ detalle.activo.marca|default:"-" }}
+                        {% if detalle.activo.modelo %}
+                            / {{ detalle.activo.modelo }}
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if detalle.activo.estatus == "DISPONIBLE" %}
+                            <span class="badge badge-disponible">{{ detalle.activo.get_estatus_display|default:detalle.activo.estatus }}</span>
+                        {% elif detalle.activo.estatus == "ASIGNADO" %}
+                            <span class="badge badge-asignado">{{ detalle.activo.get_estatus_display|default:detalle.activo.estatus }}</span>
+                        {% elif detalle.activo.estatus == "MANTENIMIENTO" %}
+                            <span class="badge badge-mantenimiento">{{ detalle.activo.get_estatus_display|default:detalle.activo.estatus }}</span>
+                        {% elif detalle.activo.estatus == "BAJA" %}
+                            <span class="badge badge-baja">{{ detalle.activo.get_estatus_display|default:detalle.activo.estatus }}</span>
+                        {% else %}
+                            <span class="badge badge-neutral">{{ detalle.activo.get_estatus_display|default:detalle.activo.estatus }}</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if detalle.activo.ubicacion %}
+                            {{ detalle.activo.ubicacion.nombre }}
+                        {% else %}
+                            -
+                        {% endif %}
+                    </td>
+                    <td>
+                        <a href="{% url 'activo_detalle' detalle.activo.id %}" class="btn btn--ghost btn--sm">
+                            Ver activo
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7">No hay activos relacionados con esta orden.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Historial / auditoría</h2>
+    </div>
+
+    <div class="timeline">
+        {% for item in historial %}
+            <div class="timeline-item">
+                <div class="timeline-item__content">
+                    <div class="timeline-item__header">
+                        <strong>{{ item.accion }}</strong>
+                        <span>{{ item.fecha_evento|date:"Y-m-d H:i" }}</span>
+                    </div>
+
+                    <p>{{ item.detalle }}</p>
+
+                    <div class="timeline-item__meta">
+                        <span>
+                            Usuario:
+                            {% if item.usuario %}
+                                {{ item.usuario.get_full_name|default:item.usuario.username }}
+                            {% else %}
+                                Sistema
+                            {% endif %}
+                        </span>
+
+                        {% if item.entidad %}
+                            <span>Entidad: {{ item.entidad }}</span>
+                        {% endif %}
+
+                        {% if item.referencia %}
+                            <span>Referencia: {{ item.referencia }}</span>
+                        {% endif %}
+                    </div>
+
+                    {% if item.observaciones %}
+                        <div class="timeline-item__note">
+                            {{ item.observaciones }}
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+        {% empty %}
+            <div class="timeline-item">
+                <div class="timeline-item__content">
+                    <p>No hay movimientos registrados para esta orden.</p>
+                </div>
+            </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

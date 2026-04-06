@@ -5,7 +5,7 @@ from django.db.models import Q
 from .models import OrdenTrabajoInstalacion, DetalleOrdenInstalacion, PerfilUsuario
 from .models import OrdenTrabajoMantenimiento
 from .admin_permissions import es_admin, es_instalador
-
+from .models import OrdenTrabajoBaja, DetalleOrdenTrabajoBaja
 
 class ActivoForm(forms.ModelForm):
     estatus = forms.CharField(widget=forms.HiddenInput(), required=False)
@@ -455,3 +455,162 @@ class OrdenTrabajoMantenimientoForm(forms.ModelForm):
         if not activo:
             raise forms.ValidationError("Debes seleccionar un activo.")
         return activo
+
+class OrdenTrabajoBajaForm(forms.ModelForm):
+    activos = forms.ModelMultipleChoiceField(
+        queryset=Activo.objects.none(),
+        required=False,
+        widget=forms.SelectMultiple(attrs={
+            "class": "form-control",
+            "size": 8,
+        }),
+        label="Activos relacionados",
+        help_text="Selecciona uno o varios activos para esta orden de baja."
+    )
+
+    class Meta:
+        model = OrdenTrabajoBaja
+        fields = [
+            "estatus",
+            "motivo_baja",
+            "motivo_detalle",
+            "tecnico_asignado",
+            "tienda_central",
+            "fecha_programada_recoleccion",
+            "observaciones",
+        ]
+        widgets = {
+            "estatus": forms.Select(attrs={"class": "form-control"}),
+            "motivo_baja": forms.Select(attrs={"class": "form-control"}),
+            "motivo_detalle": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Detalle del motivo de baja"
+            }),
+            "tecnico_asignado": forms.Select(attrs={"class": "form-control"}),
+            "tienda_central": forms.Select(attrs={"class": "form-control"}),
+            "fecha_programada_recoleccion": forms.DateInput(attrs={
+                "class": "form-control",
+                "type": "date",
+            }),
+            "observaciones": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 4,
+                "placeholder": "Observaciones adicionales"
+            }),
+        }
+        labels = {
+            "estatus": "Estatus",
+            "motivo_baja": "Motivo de baja",
+            "motivo_detalle": "Detalle del motivo",
+            "tecnico_asignado": "Técnico asignado",
+            "tienda_central": "Tienda central",
+            "fecha_programada_recoleccion": "Fecha programada de recolección",
+            "observaciones": "Observaciones",
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.request_user = kwargs.pop("request_user", None)
+        super().__init__(*args, **kwargs)
+
+        self.fields["tienda_central"].queryset = Tienda.objects.all().order_by("nombre")
+        self.fields["tecnico_asignado"].queryset = User.objects.filter(
+            perfil__rol=PerfilUsuario.ROL_INSTALADOR
+        ).order_by("username").distinct()
+
+        activos_qs = Activo.objects.select_related("ubicacion").order_by("placa")
+
+        if self.instance and self.instance.pk:
+            activos_actuales_ids = self.instance.detalles_baja.values_list("activo_id", flat=True)
+            activos_qs = activos_qs.exclude(
+                estatus=Activo.ESTATUS_BAJA
+            ).filter(
+                Q(id__in=activos_actuales_ids) | ~Q(id__in=[])
+            ).distinct()
+            self.fields["activos"].initial = activos_actuales_ids
+        else:
+            activos_qs = activos_qs.exclude(estatus=Activo.ESTATUS_BAJA)
+
+        # Filtrar activos que ya estén en otras bajas activas, salvo los de esta misma orden
+        activos_bloqueados = DetalleOrdenTrabajoBaja.objects.filter(
+            orden_baja__estatus__in=[
+                OrdenTrabajoBaja.ESTATUS_CREADA,
+                OrdenTrabajoBaja.ESTATUS_ASIGNADA,
+                OrdenTrabajoBaja.ESTATUS_RECOGIDA,
+                OrdenTrabajoBaja.ESTATUS_RECIBIDA_EN_CENTRAL,
+            ]
+        )
+
+        if self.instance and self.instance.pk:
+            activos_bloqueados = activos_bloqueados.exclude(orden_baja=self.instance)
+
+        activos_bloqueados_ids = activos_bloqueados.values_list("activo_id", flat=True)
+########
+        if self.instance and self.instance.pk:
+            activos_actuales_ids = list(
+                self.instance.detalles_baja.values_list("activo_id", flat=True)
+            )
+
+            activos_qs = Activo.objects.select_related("ubicacion").filter(
+                Q(estatus__isnull=False)  # dummy para mantener estructura
+            ).exclude(
+                estatus=Activo.ESTATUS_BAJA
+            ).filter(
+                Q(id__in=activos_actuales_ids) | ~Q(id__in=activos_bloqueados_ids)
+            ).distinct().order_by("placa")
+
+        else:
+            activos_qs = Activo.objects.select_related("ubicacion").exclude(
+                estatus=Activo.ESTATUS_BAJA
+            ).exclude(
+                id__in=activos_bloqueados_ids
+            ).order_by("placa")
+########
+        self.fields["activos"].queryset = activos_qs
+
+        if self.request_user and es_instalador(self.request_user):
+            self.fields["tecnico_asignado"].disabled = True
+            self.fields["motivo_baja"].disabled = True
+            self.fields["motivo_detalle"].disabled = True
+            self.fields["tienda_central"].disabled = True
+            self.fields["fecha_programada_recoleccion"].disabled = True
+            self.fields["activos"].disabled = True
+
+            if self.instance and self.instance.pk:
+                self.fields["tecnico_asignado"].initial = self.instance.tecnico_asignado
+
+    def clean_tecnico_asignado(self):
+        tecnico = self.cleaned_data.get("tecnico_asignado")
+
+        if self.request_user and es_instalador(self.request_user):
+            return self.instance.tecnico_asignado if self.instance and self.instance.pk else self.request_user
+
+        return tecnico
+
+    def clean_motivo_baja(self):
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return self.instance.motivo_baja
+        return self.cleaned_data.get("motivo_baja")
+
+    def clean_motivo_detalle(self):
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return self.instance.motivo_detalle
+        return self.cleaned_data.get("motivo_detalle")
+
+    def clean_tienda_central(self):
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return self.instance.tienda_central
+        return self.cleaned_data.get("tienda_central")
+
+    def clean_fecha_programada_recoleccion(self):
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return self.instance.fecha_programada_recoleccion
+        return self.cleaned_data.get("fecha_programada_recoleccion")
+
+    def clean_activos(self):
+        activos = self.cleaned_data.get("activos")
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return Activo.objects.filter(
+                id__in=self.instance.detalles_baja.values_list("activo_id", flat=True)
+            )
+        return activos

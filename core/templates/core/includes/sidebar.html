@@ -26,7 +26,7 @@
                 Órdenes mantenimiento
             </a>
 
-            <a href="#" class="sidebar__link">
+            <a href="{% url 'ordenes_baja_lista' %}" class="sidebar__link {% if '/ordenes-baja/' in request.path %}is-active{% endif %}">
                 Órdenes baja
             </a>
 
@@ -48,7 +48,7 @@
                 Mis órdenes mantenimiento
             </a>
 
-            <a href="#" class="sidebar__link">
+            <a href="{% url 'ordenes_baja_lista' %}" class="sidebar__link {% if '/ordenes-baja/' in request.path %}is-active{% endif %}">
                 Mis órdenes baja
             </a>
 
