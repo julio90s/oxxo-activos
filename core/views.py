@@ -10,6 +10,8 @@ from django.views.decorators.http import require_POST
 from datetime import timedelta
 from django.utils import timezone
 from django.db.models import Q, Count
+from collections import OrderedDict
+from django.http import HttpResponse
 
 from .models import (
     Activo,
@@ -903,14 +905,8 @@ def tienda_cambiar_estatus(request, tienda_id):
 
     messages.success(request, mensaje)
     return redirect("tienda_detalle", tienda_id=tienda.id)
-
-@login_required
-def auditoria_lista(request):
-    user = request.user
-
-    if not es_admin(user):
-        return redirect("dashboard")
-
+###
+def _aplicar_filtros_auditoria(request, queryset):
     q = request.GET.get("q", "").strip()
     username = request.GET.get("username", "").strip()
     rol = request.GET.get("rol", "").strip()
@@ -919,12 +915,11 @@ def auditoria_lista(request):
     referencia = request.GET.get("referencia", "").strip()
     fecha_desde = request.GET.get("fecha_desde", "").strip()
     fecha_hasta = request.GET.get("fecha_hasta", "").strip()
-
     solo_hoy = request.GET.get("hoy", "").strip()
     recientes = request.GET.get("recientes", "").strip()
     solo_mias = request.GET.get("mias", "").strip()
 
-    logs = LogAuditoria.objects.select_related("usuario").all().order_by("-fecha_evento")
+    logs = queryset
 
     if q:
         logs = logs.filter(
@@ -958,22 +953,25 @@ def auditoria_lista(request):
         logs = logs.filter(fecha_evento__date__lte=fecha_hasta)
 
     if solo_hoy == "1":
-        hoy = timezone.localdate()
-        logs = logs.filter(fecha_evento__date=hoy)
+        logs = logs.filter(fecha_evento__date=timezone.localdate())
 
     if recientes == "1":
         limite = timezone.now() - timedelta(days=7)
         logs = logs.filter(fecha_evento__gte=limite)
 
     if solo_mias == "1":
-        logs = logs.filter(usuario=user)
+        logs = logs.filter(usuario=request.user)
+
+    return logs
+
+
+def _obtener_metricas_auditoria(logs):
+    hoy = timezone.localdate()
+    limite_reciente = timezone.now() - timedelta(days=7)
 
     total_movimientos = logs.count()
-
-    hoy = timezone.localdate()
     movimientos_hoy = logs.filter(fecha_evento__date=hoy).count()
 
-    limite_reciente = timezone.now() - timedelta(days=7)
     usuarios_activos_recientes = (
         logs.filter(fecha_evento__gte=limite_reciente)
         .exclude(username__isnull=True)
@@ -991,6 +989,84 @@ def auditoria_lista(request):
     )
 
     ultima_accion_relevante = logs.first()
+
+    return {
+        "total_movimientos": total_movimientos,
+        "movimientos_hoy": movimientos_hoy,
+        "usuarios_activos_recientes": usuarios_activos_recientes,
+        "entidad_top": entidad_top,
+        "ultima_accion_relevante": ultima_accion_relevante,
+    }
+
+
+def _obtener_datos_graficas_auditoria(logs):
+    top_acciones = list(
+        logs.values("accion")
+        .annotate(total=Count("id"))
+        .order_by("-total", "accion")[:8]
+    )
+
+    acciones_labels = []
+    acciones_data = []
+    for item in top_acciones:
+        acciones_labels.append(item["accion"])
+        acciones_data.append(item["total"])
+
+    top_entidades = list(
+        logs.values("entidad")
+        .annotate(total=Count("id"))
+        .order_by("-total", "entidad")[:8]
+    )
+
+    entidades_labels = []
+    entidades_data = []
+    for item in top_entidades:
+        entidades_labels.append(item["entidad"])
+        entidades_data.append(item["total"])
+
+    dias = OrderedDict()
+    hoy = timezone.localdate()
+
+    for offset in range(6, -1, -1):
+        fecha = hoy - timedelta(days=offset)
+        dias[fecha.isoformat()] = 0
+
+    conteo_por_dia = (
+        logs.filter(fecha_evento__date__gte=hoy - timedelta(days=6))
+        .values("fecha_evento__date")
+        .annotate(total=Count("id"))
+        .order_by("fecha_evento__date")
+    )
+
+    for item in conteo_por_dia:
+        clave = item["fecha_evento__date"].isoformat()
+        if clave in dias:
+            dias[clave] = item["total"]
+
+    dias_labels = list(dias.keys())
+    dias_data = list(dias.values())
+
+    return {
+        "grafica_acciones_labels": acciones_labels,
+        "grafica_acciones_data": acciones_data,
+        "grafica_entidades_labels": entidades_labels,
+        "grafica_entidades_data": entidades_data,
+        "grafica_dias_labels": dias_labels,
+        "grafica_dias_data": dias_data,
+    }
+###
+@login_required
+def auditoria_lista(request):
+    user = request.user
+
+    if not es_admin(user):
+        return redirect("dashboard")
+
+    base_logs = LogAuditoria.objects.select_related("usuario").all().order_by("-fecha_evento")
+    logs_filtrados = _aplicar_filtros_auditoria(request, base_logs)
+
+    metricas = _obtener_metricas_auditoria(logs_filtrados)
+    graficas = _obtener_datos_graficas_auditoria(logs_filtrados)
 
     roles_disponibles = (
         LogAuditoria.objects.exclude(rol__isnull=True)
@@ -1013,33 +1089,30 @@ def auditoria_lista(request):
         "es_admin": es_admin(user),
         "es_instalador": es_instalador(user),
 
-        "logs": logs[:300],
+        "logs": logs_filtrados[:300],
 
-        "q": q,
-        "username": username,
-        "rol": rol,
-        "accion": accion,
-        "entidad": entidad,
-        "referencia": referencia,
-        "fecha_desde": fecha_desde,
-        "fecha_hasta": fecha_hasta,
-        "solo_hoy": solo_hoy,
-        "recientes": recientes,
-        "solo_mias": solo_mias,
+        "q": request.GET.get("q", "").strip(),
+        "username": request.GET.get("username", "").strip(),
+        "rol": request.GET.get("rol", "").strip(),
+        "accion": request.GET.get("accion", "").strip(),
+        "entidad": request.GET.get("entidad", "").strip(),
+        "referencia": request.GET.get("referencia", "").strip(),
+        "fecha_desde": request.GET.get("fecha_desde", "").strip(),
+        "fecha_hasta": request.GET.get("fecha_hasta", "").strip(),
+        "solo_hoy": request.GET.get("hoy", "").strip(),
+        "recientes": request.GET.get("recientes", "").strip(),
+        "solo_mias": request.GET.get("mias", "").strip(),
 
         "roles_disponibles": roles_disponibles,
         "entidades_disponibles": entidades_disponibles,
         "acciones_disponibles": LogAuditoria.ACCION_CHOICES,
-
-        "total_movimientos": total_movimientos,
-        "movimientos_hoy": movimientos_hoy,
-        "usuarios_activos_recientes": usuarios_activos_recientes,
-        "entidad_top": entidad_top,
-        "ultima_accion_relevante": ultima_accion_relevante,
+        "filtros_querystring": request.GET.urlencode(),
     }
 
-    return render(request, "core/auditoria/lista.html", context)
+    context.update(metricas)
+    context.update(graficas)
 
+    return render(request, "core/auditoria/lista.html", context)
 
 @login_required
 def auditoria_detalle(request, log_id):
@@ -1061,3 +1134,73 @@ def auditoria_detalle(request, log_id):
     }
 
     return render(request, "core/auditoria/detalle.html", context)
+
+@login_required
+def auditoria_exportar_excel(request):
+    user = request.user
+
+    if not es_admin(user):
+        return redirect("dashboard")
+
+    try:
+        from openpyxl import Workbook
+    except ImportError:
+        messages.error(request, "No está instalado openpyxl. Instálalo para exportar a Excel.")
+        return redirect("auditoria_lista")
+
+    base_logs = LogAuditoria.objects.select_related("usuario").all().order_by("-fecha_evento")
+    logs = _aplicar_filtros_auditoria(request, base_logs)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Auditoria"
+
+    encabezados = [
+        "Fecha y hora",
+        "Usuario",
+        "Rol",
+        "Accion",
+        "Entidad",
+        "Entidad ID",
+        "Referencia",
+        "Detalle",
+        "Valor anterior",
+        "Valor nuevo",
+        "IP origen",
+        "Observaciones",
+    ]
+
+    ws.append(encabezados)
+
+    for log in logs:
+        ws.append([
+            log.fecha_evento.strftime("%Y-%m-%d %H:%M:%S") if log.fecha_evento else "",
+            log.username or "",
+            log.rol or "",
+            log.accion or "",
+            log.entidad or "",
+            log.entidad_id or "",
+            log.referencia or "",
+            log.detalle or "",
+            str(log.valor_anterior) if log.valor_anterior else "",
+            str(log.valor_nuevo) if log.valor_nuevo else "",
+            log.ip_origen or "",
+            log.observaciones or "",
+        ])
+
+    for column_cells in ws.columns:
+        max_length = 0
+        column_letter = column_cells[0].column_letter
+        for cell in column_cells:
+            cell_value = str(cell.value) if cell.value is not None else ""
+            if len(cell_value) > max_length:
+                max_length = len(cell_value)
+        ws.column_dimensions[column_letter].width = min(max_length + 2, 45)
+
+    response = HttpResponse(
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    response["Content-Disposition"] = 'attachment; filename="auditoria.xlsx"'
+    wb.save(response)
+
+    return response

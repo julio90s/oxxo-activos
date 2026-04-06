@@ -3,6 +3,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.apps import apps
+from .middleware import get_current_request
 
 
 class Tienda(models.Model):
@@ -1246,6 +1247,18 @@ class LogAuditoria(models.Model):
     def __str__(self):
         return f"{self.fecha_evento:%Y-%m-%d %H:%M:%S} - {self.accion} - {self.entidad} - {self.referencia or self.entidad_id or 'SIN-REF'}"
 ####
+    def _obtener_ip_desde_request(self):
+        request = get_current_request()
+        if not request:
+            return None
+
+        x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
+        if x_forwarded_for:
+            return x_forwarded_for.split(",")[0].strip()
+
+        return request.META.get("REMOTE_ADDR")
+
+####
     def save(self, *args, **kwargs):
         if self.usuario:
             if not self.username:
@@ -1258,5 +1271,8 @@ class LogAuditoria(models.Model):
                     perfil = getattr(self.usuario, "perfil", None)
                     if perfil and getattr(perfil, "rol", None):
                         self.rol = perfil.rol
+
+        if not self.ip_origen:
+            self.ip_origen = self._obtener_ip_desde_request()
 
         super().save(*args, **kwargs)

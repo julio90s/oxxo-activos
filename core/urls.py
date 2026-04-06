@@ -21,6 +21,7 @@ urlpatterns = [
     path("tiendas/<int:tienda_id>/cambiar-estatus/", views.tienda_cambiar_estatus, name="tienda_cambiar_estatus"),
 
     path("auditoria/", views.auditoria_lista, name="auditoria_lista"),
+    path("auditoria/exportar/excel/", views.auditoria_exportar_excel, name="auditoria_exportar_excel"),
     path("auditoria/<int:log_id>/", views.auditoria_detalle, name="auditoria_detalle"),
 
     path("logout/", LogoutView.as_view(next_page="/"), name="logout"),

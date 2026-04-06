@@ -10,6 +10,9 @@
     </div>
 
     <div class="page-header__actions">
+        <a href="{% url 'auditoria_exportar_excel' %}?{{ filtros_querystring }}" class="btn btn--primary">
+            Exportar Excel
+        </a>
         <span class="badge badge-neutral">Mostrando hasta 300 registros</span>
     </div>
 </div>
@@ -42,6 +45,29 @@
     </div>
 </div>
 
+<div class="detail-grid">
+    <div class="panel">
+        <div class="panel__header">
+            <h2>Acciones más frecuentes</h2>
+        </div>
+        <canvas id="graficaAcciones" height="120"></canvas>
+    </div>
+
+    <div class="panel">
+        <div class="panel__header">
+            <h2>Entidades más modificadas</h2>
+        </div>
+        <canvas id="graficaEntidades" height="120"></canvas>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Actividad últimos 7 días</h2>
+    </div>
+    <canvas id="graficaDias" height="95"></canvas>
+</div>
+
 <div class="panel">
     <div class="panel__header">
         <h2>Filtros rápidos</h2>
@@ -68,26 +94,12 @@
     <form method="get" class="filters-grid">
         <div class="form-group">
             <label for="q">Búsqueda general</label>
-            <input
-                type="text"
-                id="q"
-                name="q"
-                value="{{ q }}"
-                placeholder="Detalle, usuario, rol, entidad, referencia..."
-                class="input"
-            >
+            <input type="text" id="q" name="q" value="{{ q }}" placeholder="Detalle, usuario, rol, entidad, referencia..." class="input">
         </div>
 
         <div class="form-group">
             <label for="username">Usuario / username</label>
-            <input
-                type="text"
-                id="username"
-                name="username"
-                value="{{ username }}"
-                placeholder="Ej. oscar1"
-                class="input"
-            >
+            <input type="text" id="username" name="username" value="{{ username }}" placeholder="Ej. oscar1" class="input">
         </div>
 
         <div class="form-group">
@@ -95,9 +107,7 @@
             <select id="rol" name="rol" class="select">
                 <option value="">Todos</option>
                 {% for item in roles_disponibles %}
-                    <option value="{{ item }}" {% if rol == item %}selected{% endif %}>
-                        {{ item }}
-                    </option>
+                    <option value="{{ item }}" {% if rol == item %}selected{% endif %}>{{ item }}</option>
                 {% endfor %}
             </select>
         </div>
@@ -107,9 +117,7 @@
             <select id="accion" name="accion" class="select">
                 <option value="">Todas</option>
                 {% for valor, texto in acciones_disponibles %}
-                    <option value="{{ valor }}" {% if accion == valor %}selected{% endif %}>
-                        {{ texto }}
-                    </option>
+                    <option value="{{ valor }}" {% if accion == valor %}selected{% endif %}>{{ texto }}</option>
                 {% endfor %}
             </select>
         </div>
@@ -119,45 +127,24 @@
             <select id="entidad" name="entidad" class="select">
                 <option value="">Todas</option>
                 {% for item in entidades_disponibles %}
-                    <option value="{{ item }}" {% if entidad == item %}selected{% endif %}>
-                        {{ item }}
-                    </option>
+                    <option value="{{ item }}" {% if entidad == item %}selected{% endif %}>{{ item }}</option>
                 {% endfor %}
             </select>
         </div>
 
         <div class="form-group">
             <label for="referencia">Referencia</label>
-            <input
-                type="text"
-                id="referencia"
-                name="referencia"
-                value="{{ referencia }}"
-                placeholder="Placa, CR, folio..."
-                class="input"
-            >
+            <input type="text" id="referencia" name="referencia" value="{{ referencia }}" placeholder="Placa, CR, folio..." class="input">
         </div>
 
         <div class="form-group">
             <label for="fecha_desde">Fecha desde</label>
-            <input
-                type="date"
-                id="fecha_desde"
-                name="fecha_desde"
-                value="{{ fecha_desde }}"
-                class="input"
-            >
+            <input type="date" id="fecha_desde" name="fecha_desde" value="{{ fecha_desde }}" class="input">
         </div>
 
         <div class="form-group">
             <label for="fecha_hasta">Fecha hasta</label>
-            <input
-                type="date"
-                id="fecha_hasta"
-                name="fecha_hasta"
-                value="{{ fecha_hasta }}"
-                class="input"
-            >
+            <input type="date" id="fecha_hasta" name="fecha_hasta" value="{{ fecha_hasta }}" class="input">
         </div>
 
         <div class="form-group">
@@ -216,9 +203,7 @@
                 {% for log in logs %}
                 <tr>
                     <td>{{ log.fecha_evento }}</td>
-                    <td>
-                        <strong>{{ log.username|default:"Sin usuario" }}</strong>
-                    </td>
+                    <td><strong>{{ log.username|default:"Sin usuario" }}</strong></td>
                     <td>
                         {% if log.rol %}
                             <span class="badge badge-neutral">{{ log.rol }}</span>
@@ -233,9 +218,7 @@
                     <td>{{ log.detalle|truncatechars:90 }}</td>
                     <td>{{ log.ip_origen|default:"-" }}</td>
                     <td>
-                        <a href="{% url 'auditoria_detalle' log.id %}" class="btn btn--ghost btn--sm">
-                            Ver
-                        </a>
+                        <a href="{% url 'auditoria_detalle' log.id %}" class="btn btn--ghost btn--sm">Ver</a>
                     </td>
                 </tr>
                 {% empty %}
@@ -248,32 +231,89 @@
     </div>
 </div>
 
-{% if ultima_accion_relevante %}
-<div class="panel">
-    <div class="panel__header">
-        <h2>Última acción relevante</h2>
-    </div>
+{{ grafica_acciones_labels|json_script:"grafica-acciones-labels" }}
+{{ grafica_acciones_data|json_script:"grafica-acciones-data" }}
+{{ grafica_entidades_labels|json_script:"grafica-entidades-labels" }}
+{{ grafica_entidades_data|json_script:"grafica-entidades-data" }}
+{{ grafica_dias_labels|json_script:"grafica-dias-labels" }}
+{{ grafica_dias_data|json_script:"grafica-dias-data" }}
 
-    <div class="timeline">
-        <div class="timeline-item">
-            <div class="timeline-dot"></div>
-            <div class="timeline-content">
-                <div class="timeline-top">
-                    <strong>{{ ultima_accion_relevante.get_accion_display }}</strong>
-                    <span>{{ ultima_accion_relevante.fecha_evento }}</span>
-                </div>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
+<script>
+    const accionesLabels = JSON.parse(document.getElementById("grafica-acciones-labels").textContent);
+    const accionesData = JSON.parse(document.getElementById("grafica-acciones-data").textContent);
 
-                <p>{{ ultima_accion_relevante.detalle }}</p>
+    const entidadesLabels = JSON.parse(document.getElementById("grafica-entidades-labels").textContent);
+    const entidadesData = JSON.parse(document.getElementById("grafica-entidades-data").textContent);
 
-                <small>
-                    Usuario: {{ ultima_accion_relevante.username|default:"Sin usuario" }}
-                    {% if ultima_accion_relevante.rol %} | Rol: {{ ultima_accion_relevante.rol }}{% endif %}
-                    | Entidad: {{ ultima_accion_relevante.entidad }}
-                    {% if ultima_accion_relevante.referencia %} | Referencia: {{ ultima_accion_relevante.referencia }}{% endif %}
-                </small>
-            </div>
-        </div>
-    </div>
-</div>
-{% endif %}
+    const diasLabels = JSON.parse(document.getElementById("grafica-dias-labels").textContent);
+    const diasData = JSON.parse(document.getElementById("grafica-dias-data").textContent);
+
+    new Chart(document.getElementById("graficaEntidades"), {
+        type: "doughnut",
+        data: {
+            labels: entidadesLabels,
+            datasets: [{
+                data: entidadesData
+            }]
+        },
+        plugins: [ChartDataLabels],
+        options: {
+            responsive: true,
+            plugins: {
+                legend: {
+                    position: "bottom"
+                },
+                datalabels: {
+                    color: "#ffffff",
+                    font: {
+                        weight: "bold",
+                        size: 14
+                    },
+                    formatter: function(value, context) {
+                        const data = context.chart.data.datasets[0].data;
+                        const total = data.reduce((a, b) => a + b, 0);
+
+                        if (!total) {
+                            return value;
+                        }
+
+                        const porcentaje = ((value / total) * 100).toFixed(1);
+                        return `${porcentaje}%\n(${value})`;
+                    }
+                }
+            }
+        }
+    });
+
+    new Chart(document.getElementById("graficaEntidades"), {
+        type: "doughnut",
+        data: {
+            labels: entidadesLabels,
+            datasets: [{
+                data: entidadesData
+            }]
+        },
+        options: {
+            responsive: true
+        }
+    });
+
+    new Chart(document.getElementById("graficaDias"), {
+        type: "line",
+        data: {
+            labels: diasLabels,
+            datasets: [{
+                label: "Actividad",
+                data: diasData,
+                tension: 0.25,
+                fill: false
+            }]
+        },
+        options: {
+            responsive: true
+        }
+    });
+</script>
 {% endblock %}
