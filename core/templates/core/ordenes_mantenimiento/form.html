@@ -1,0 +1,90 @@
+{% extends "core/base.html" %}
+
+{% block title %}
+    {% if modo_edicion %}
+        Editar orden de mantenimiento | OXXO Activos
+    {% else %}
+        Nueva orden de mantenimiento | OXXO Activos
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="page-header page-header--between">
+    <div>
+        {% if modo_edicion %}
+            <h1>Editar orden de mantenimiento</h1>
+            <p>Actualiza la información de la orden seleccionada sin alterar la trazabilidad existente.</p>
+        {% else %}
+            <h1>Nueva orden de mantenimiento</h1>
+            <p>Registra una nueva orden de mantenimiento siguiendo el flujo actual del sistema.</p>
+        {% endif %}
+    </div>
+
+    <div class="page-header__actions">
+        <a href="{% url 'ordenes_mantenimiento_lista' %}" class="btn btn--ghost">Volver</a>
+
+        {% if modo_edicion and orden %}
+            <a href="{% url 'orden_mantenimiento_detalle' orden.id %}" class="btn btn--ghost">Ver detalle</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>
+            {% if modo_edicion %}
+                Datos de la orden
+            {% else %}
+                Registro de orden de mantenimiento
+            {% endif %}
+        </h2>
+    </div>
+
+    <form method="post" class="form-grid">
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <div class="form-group form-group--full">
+                <div class="alert alert--error">
+                    {{ form.non_field_errors }}
+                </div>
+            </div>
+        {% endif %}
+
+        {% for hidden in form.hidden_fields %}
+            {{ hidden }}
+        {% endfor %}
+
+        {% for field in form.visible_fields %}
+            <div class="form-group {% if field.name == 'motivo_falla' or field.name == 'diagnostico' or field.name == 'trabajo_realizado' or field.name == 'observaciones' %}form-group--full{% endif %}">
+                <label for="{{ field.id_for_label }}">
+                    {{ field.label }}
+                    {% if field.field.required %}<span class="required">*</span>{% endif %}
+                </label>
+
+                {{ field }}
+
+                {% if field.help_text %}
+                    <small class="form-help">{{ field.help_text }}</small>
+                {% endif %}
+
+                {% if field.errors %}
+                    <div class="form-error">{{ field.errors }}</div>
+                {% endif %}
+            </div>
+        {% endfor %}
+
+        <div class="form-actions form-group--full">
+            <a href="{% url 'ordenes_mantenimiento_lista' %}" class="btn btn--ghost">Cancelar</a>
+
+            <button type="submit" class="btn btn--primary">
+                {% if modo_edicion %}
+                    Guardar cambios
+                {% else %}
+                    Crear orden
+                {% endif %}
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}

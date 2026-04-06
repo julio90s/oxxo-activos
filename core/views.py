@@ -16,7 +16,12 @@ from datetime import timedelta
 from collections import OrderedDict
 
 # Local (tu app)
-from .forms import ActivoForm, TiendaForm, OrdenTrabajoInstalacionForm
+from .forms import (
+    ActivoForm,
+    TiendaForm,
+    OrdenTrabajoInstalacionForm,
+    OrdenTrabajoMantenimientoForm,
+)
 from .models import (
     Activo,
     OrdenTrabajoInstalacion,
@@ -1260,7 +1265,75 @@ def _registrar_log_detalle_instalacion(usuario, accion, orden, activo, detalle_t
             "activo": activo.placa,
         },
     )
+##
+def _puede_ver_orden_mantenimiento(usuario, orden):
+    if usuario.is_superuser or es_admin(usuario):
+        return True
 
+    if es_instalador(usuario):
+        if orden is None:
+            return True
+        return orden.tecnico_asignado_id == usuario.id
+
+    return False
+
+
+def _puede_editar_orden_mantenimiento(usuario, orden):
+    if usuario.is_superuser or es_admin(usuario):
+        return True
+
+    if es_instalador(usuario):
+        if orden is None:
+            return True
+        return orden.tecnico_asignado_id == usuario.id
+
+    return False
+
+
+def _puede_crear_orden_mantenimiento(usuario):
+    return usuario.is_superuser or es_admin(usuario)
+
+
+def _orden_mantenimiento_audit_payload(orden):
+    return {
+        "folio": orden.folio,
+        "estatus": orden.estatus,
+        "tipo_mantenimiento": orden.tipo_mantenimiento,
+        "activo": orden.activo.placa if orden.activo else None,
+        "tecnico_asignado": orden.tecnico_asignado.username if orden.tecnico_asignado else None,
+        "usuario_creador": orden.usuario_creador.username if orden.usuario_creador else None,
+        "motivo_falla": orden.motivo_falla,
+        "diagnostico": orden.diagnostico,
+        "trabajo_realizado": orden.trabajo_realizado,
+        "resultado": orden.resultado,
+        "fecha_programada": orden.fecha_programada.isoformat() if orden.fecha_programada else None,
+        "fecha_inicio": orden.fecha_inicio.isoformat() if orden.fecha_inicio else None,
+        "fecha_fin": orden.fecha_fin.isoformat() if orden.fecha_fin else None,
+        "observaciones": orden.observaciones,
+    }
+
+
+def _registrar_log_orden_mantenimiento(
+    usuario,
+    accion,
+    orden,
+    detalle,
+    valor_anterior=None,
+    valor_nuevo=None,
+    observaciones="",
+):
+    LogAuditoria.objects.create(
+        usuario=usuario,
+        accion=accion,
+        entidad="OrdenTrabajoMantenimiento",
+        entidad_id=orden.pk,
+        referencia=orden.folio,
+        detalle=detalle,
+        valor_anterior=valor_anterior,
+        valor_nuevo=valor_nuevo,
+        observaciones=observaciones or None,
+    )
+##
 
 @login_required
 def ordenes_instalacion_lista(request):
@@ -1602,3 +1675,305 @@ def orden_instalacion_editar(request, orden_id):
         "orden": orden,
     }
     return render(request, "core/ordenes_instalacion/form.html", context)
+
+@login_required
+def ordenes_mantenimiento_lista(request):
+    user = request.user
+
+    if not (es_admin(user) or es_instalador(user) or user.is_superuser):
+        return redirect("dashboard")
+
+    q = request.GET.get("q", "").strip()
+    folio = request.GET.get("folio", "").strip()
+    estatus = request.GET.get("estatus", "").strip()
+    tipo_mantenimiento = request.GET.get("tipo_mantenimiento", "").strip()
+    tecnico_asignado = request.GET.get("tecnico_asignado", "").strip()
+    activo = request.GET.get("activo", "").strip()
+    tienda = request.GET.get("tienda", "").strip()
+    fecha_desde = request.GET.get("fecha_desde", "").strip()
+    fecha_hasta = request.GET.get("fecha_hasta", "").strip()
+    solo_activas = request.GET.get("activas", "").strip()
+    solo_completadas = request.GET.get("completadas", "").strip()
+    solo_canceladas = request.GET.get("canceladas", "").strip()
+    solo_mias = request.GET.get("mias", "").strip()
+
+    ordenes = OrdenTrabajoMantenimiento.objects.select_related(
+        "usuario_creador",
+        "tecnico_asignado",
+        "activo",
+        "activo__ubicacion",
+    ).order_by("-fecha_creacion")
+
+    if es_instalador(user):
+        ordenes = ordenes.filter(tecnico_asignado=user)
+
+    if q:
+        ordenes = ordenes.filter(
+            Q(folio__icontains=q)
+            | Q(motivo_falla__icontains=q)
+            | Q(diagnostico__icontains=q)
+            | Q(trabajo_realizado__icontains=q)
+            | Q(observaciones__icontains=q)
+            | Q(usuario_creador__username__icontains=q)
+            | Q(tecnico_asignado__username__icontains=q)
+            | Q(activo__placa__icontains=q)
+            | Q(activo__numero_serie__icontains=q)
+            | Q(activo__marca__icontains=q)
+            | Q(activo__modelo__icontains=q)
+            | Q(activo__ubicacion__nombre__icontains=q)
+            | Q(activo__ubicacion__codigo_cr__icontains=q)
+        )
+
+    if folio:
+        ordenes = ordenes.filter(folio__icontains=folio)
+
+    if estatus:
+        ordenes = ordenes.filter(estatus=estatus)
+
+    if tipo_mantenimiento:
+        ordenes = ordenes.filter(tipo_mantenimiento=tipo_mantenimiento)
+
+    if tecnico_asignado and (es_admin(user) or user.is_superuser):
+        ordenes = ordenes.filter(tecnico_asignado_id=tecnico_asignado)
+
+    if activo:
+        ordenes = ordenes.filter(activo_id=activo)
+
+    if tienda:
+        ordenes = ordenes.filter(activo__ubicacion_id=tienda)
+
+    if fecha_desde:
+        ordenes = ordenes.filter(fecha_programada__gte=fecha_desde)
+
+    if fecha_hasta:
+        ordenes = ordenes.filter(fecha_programada__lte=fecha_hasta)
+
+    if solo_activas == "1":
+        ordenes = ordenes.filter(
+            estatus__in=[
+                OrdenTrabajoMantenimiento.ESTATUS_ASIGNADA,
+                OrdenTrabajoMantenimiento.ESTATUS_EN_REVISION,
+                OrdenTrabajoMantenimiento.ESTATUS_EN_MANTENIMIENTO,
+            ]
+        )
+
+    if solo_completadas == "1":
+        ordenes = ordenes.filter(
+            estatus=OrdenTrabajoMantenimiento.ESTATUS_COMPLETADA
+        )
+
+    if solo_canceladas == "1" and hasattr(OrdenTrabajoMantenimiento, "ESTATUS_CANCELADA"):
+        ordenes = ordenes.filter(
+            estatus=OrdenTrabajoMantenimiento.ESTATUS_CANCELADA
+        )
+
+    if solo_mias == "1":
+        ordenes = ordenes.filter(tecnico_asignado=user)
+
+    base_kpi = OrdenTrabajoMantenimiento.objects.all()
+    if es_instalador(user):
+        base_kpi = base_kpi.filter(tecnico_asignado=user)
+
+    total_activas = base_kpi.filter(
+        estatus__in=[
+            OrdenTrabajoMantenimiento.ESTATUS_ASIGNADA,
+            OrdenTrabajoMantenimiento.ESTATUS_EN_REVISION,
+            OrdenTrabajoMantenimiento.ESTATUS_EN_MANTENIMIENTO,
+        ]
+    ).count()
+
+    total_completadas = base_kpi.filter(
+        estatus=OrdenTrabajoMantenimiento.ESTATUS_COMPLETADA
+    ).count()
+
+    total_canceladas = 0
+    if hasattr(OrdenTrabajoMantenimiento, "ESTATUS_CANCELADA"):
+        total_canceladas = base_kpi.filter(
+            estatus=OrdenTrabajoMantenimiento.ESTATUS_CANCELADA
+        ).count()
+
+    pendientes_resultado = 0
+    if hasattr(OrdenTrabajoMantenimiento, "RESULTADO_PENDIENTE"):
+        pendientes_resultado = base_kpi.filter(
+            resultado=OrdenTrabajoMantenimiento.RESULTADO_PENDIENTE
+        ).count()
+
+    context = {
+        "titulo_dashboard": "Órdenes de mantenimiento",
+        "es_admin": es_admin(user) or user.is_superuser,
+        "es_instalador": es_instalador(user),
+        "ordenes": ordenes,
+        "total": ordenes.count(),
+        "total_activas": total_activas,
+        "total_completadas": total_completadas,
+        "total_canceladas": total_canceladas,
+        "pendientes_resultado": pendientes_resultado,
+        "q": q,
+        "folio": folio,
+        "estatus": estatus,
+        "tipo_mantenimiento": tipo_mantenimiento,
+        "tecnico_asignado": tecnico_asignado,
+        "activo": activo,
+        "tienda": tienda,
+        "fecha_desde": fecha_desde,
+        "fecha_hasta": fecha_hasta,
+        "solo_activas": solo_activas,
+        "solo_completadas": solo_completadas,
+        "solo_canceladas": solo_canceladas,
+        "solo_mias": solo_mias,
+        "estatus_choices": getattr(OrdenTrabajoMantenimiento, "ESTATUS_CHOICES", []),
+        "tipo_mantenimiento_choices": getattr(OrdenTrabajoMantenimiento, "TIPO_MANTENIMIENTO_CHOICES", []),
+        "resultado_choices": getattr(OrdenTrabajoMantenimiento, "RESULTADO_CHOICES", []),
+        "tecnicos": User.objects.filter(
+            perfil__rol=PerfilUsuario.ROL_INSTALADOR
+        ).order_by("username"),
+        "activos": Activo.objects.select_related("ubicacion").order_by("placa"),
+        "tiendas": Tienda.objects.all().order_by("nombre"),
+    }
+
+    return render(request, "core/ordenes_mantenimiento/lista.html", context)
+
+
+@login_required
+def orden_mantenimiento_detalle(request, orden_id):
+    user = request.user
+
+    orden = get_object_or_404(
+        OrdenTrabajoMantenimiento.objects.select_related(
+            "usuario_creador",
+            "tecnico_asignado",
+            "activo",
+            "activo__ubicacion",
+        ),
+        pk=orden_id
+    )
+
+    if not _puede_ver_orden_mantenimiento(user, orden):
+        return redirect("dashboard")
+
+    historial = LogAuditoria.objects.filter(
+        Q(entidad="OrdenTrabajoMantenimiento", entidad_id=orden.id)
+        | Q(referencia=orden.folio)
+        | Q(referencia__icontains=orden.folio)
+        | Q(entidad="Activo", entidad_id=orden.activo_id)
+    ).order_by("-fecha_evento")
+
+    ultima_actividad = historial.first()
+
+    context = {
+        "titulo_dashboard": f"Orden {orden.folio}",
+        "es_admin": es_admin(user) or user.is_superuser,
+        "es_instalador": es_instalador(user),
+        "orden": orden,
+        "activo": orden.activo,
+        "historial": historial,
+        "ultima_actividad": ultima_actividad,
+        "puede_editar": _puede_editar_orden_mantenimiento(user, orden),
+    }
+
+    return render(request, "core/ordenes_mantenimiento/detalle.html", context)
+
+
+@login_required
+def orden_mantenimiento_crear(request):
+    user = request.user
+
+    if not _puede_crear_orden_mantenimiento(user):
+        return redirect("dashboard")
+
+    if request.method == "POST":
+        form = OrdenTrabajoMantenimientoForm(request.POST, request_user=user)
+        if form.is_valid():
+            orden = form.save(commit=False)
+            orden.usuario_creador = user
+            orden.save()
+
+            _registrar_log_orden_mantenimiento(
+                user,
+                LogAuditoria.ACCION_CREACION,
+                orden,
+                f"Se creó la orden de mantenimiento {orden.folio}.",
+                valor_nuevo=_orden_mantenimiento_audit_payload(orden),
+                observaciones="Creación desde frontend de órdenes de mantenimiento.",
+            )
+
+            messages.success(request, f"Orden {orden.folio} creada correctamente.")
+            return redirect("orden_mantenimiento_detalle", orden_id=orden.id)
+
+        messages.error(request, "No se pudo crear la orden. Revisa los campos.")
+    else:
+        form = OrdenTrabajoMantenimientoForm(request_user=user)
+
+    context = {
+        "titulo_dashboard": "Nueva orden de mantenimiento",
+        "es_admin": es_admin(user) or user.is_superuser,
+        "es_instalador": es_instalador(user),
+        "form": form,
+        "modo_edicion": False,
+        "orden": None,
+    }
+
+    return render(request, "core/ordenes_mantenimiento/form.html", context)
+
+
+@login_required
+def orden_mantenimiento_editar(request, orden_id):
+    user = request.user
+
+    orden = get_object_or_404(
+        OrdenTrabajoMantenimiento.objects.select_related(
+            "usuario_creador",
+            "tecnico_asignado",
+            "activo",
+            "activo__ubicacion",
+        ),
+        pk=orden_id
+    )
+
+    if not _puede_editar_orden_mantenimiento(user, orden):
+        return redirect("dashboard")
+
+    valor_anterior = _orden_mantenimiento_audit_payload(orden)
+
+    if request.method == "POST":
+        form = OrdenTrabajoMantenimientoForm(
+            request.POST,
+            instance=orden,
+            request_user=user,
+        )
+        if form.is_valid():
+            orden = form.save()
+            valor_nuevo = _orden_mantenimiento_audit_payload(orden)
+
+            accion = LogAuditoria.ACCION_EDICION
+            if valor_anterior.get("estatus") != valor_nuevo.get("estatus"):
+                accion = LogAuditoria.ACCION_CAMBIO_ESTATUS
+
+            _registrar_log_orden_mantenimiento(
+                user,
+                accion,
+                orden,
+                f"Se actualizó la orden de mantenimiento {orden.folio}.",
+                valor_anterior=valor_anterior,
+                valor_nuevo=valor_nuevo,
+                observaciones="Edición desde frontend de órdenes de mantenimiento.",
+            )
+
+            messages.success(request, f"Orden {orden.folio} actualizada correctamente.")
+            return redirect("orden_mantenimiento_detalle", orden_id=orden.id)
+
+        messages.error(request, "No se pudo actualizar la orden. Revisa los campos.")
+    else:
+        form = OrdenTrabajoMantenimientoForm(instance=orden, request_user=user)
+
+    context = {
+        "titulo_dashboard": f"Editar orden {orden.folio}",
+        "es_admin": es_admin(user) or user.is_superuser,
+        "es_instalador": es_instalador(user),
+        "form": form,
+        "modo_edicion": True,
+        "orden": orden,
+    }
+
+    return render(request, "core/ordenes_mantenimiento/form.html", context)
+

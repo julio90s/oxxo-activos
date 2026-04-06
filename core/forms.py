@@ -3,6 +3,7 @@ from .models import Activo, Tienda
 from django.contrib.auth.models import User
 from django.db.models import Q
 from .models import OrdenTrabajoInstalacion, DetalleOrdenInstalacion, PerfilUsuario
+from .models import OrdenTrabajoMantenimiento
 from .admin_permissions import es_admin, es_instalador
 
 
@@ -348,3 +349,109 @@ class OrdenTrabajoInstalacionForm(forms.ModelForm):
     def clean_activos(self):
         activos = self.cleaned_data.get("activos")
         return activos
+    
+class OrdenTrabajoMantenimientoForm(forms.ModelForm):
+    class Meta:
+        model = OrdenTrabajoMantenimiento
+        fields = [
+            "estatus",
+            "tipo_mantenimiento",
+            "activo",
+            "tecnico_asignado",
+            "motivo_falla",
+            "diagnostico",
+            "trabajo_realizado",
+            "resultado",
+            "fecha_programada",
+            "fecha_inicio",
+            "fecha_fin",
+            "observaciones",
+        ]
+        widgets = {
+            "estatus": forms.Select(attrs={"class": "form-control"}),
+            "tipo_mantenimiento": forms.Select(attrs={"class": "form-control"}),
+            "activo": forms.Select(attrs={"class": "form-control"}),
+            "tecnico_asignado": forms.Select(attrs={"class": "form-control"}),
+            "motivo_falla": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Describe la falla o el motivo del mantenimiento"
+            }),
+            "diagnostico": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Diagnóstico técnico"
+            }),
+            "trabajo_realizado": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Trabajo realizado"
+            }),
+            "resultado": forms.Select(attrs={"class": "form-control"}),
+            "fecha_programada": forms.DateInput(attrs={
+                "class": "form-control",
+                "type": "date",
+            }),
+            "fecha_inicio": forms.DateInput(attrs={
+                "class": "form-control",
+                "type": "date",
+            }),
+            "fecha_fin": forms.DateInput(attrs={
+                "class": "form-control",
+                "type": "date",
+            }),
+            "observaciones": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 4,
+                "placeholder": "Observaciones adicionales"
+            }),
+        }
+        labels = {
+            "estatus": "Estatus",
+            "tipo_mantenimiento": "Tipo de mantenimiento",
+            "activo": "Activo",
+            "tecnico_asignado": "Técnico asignado",
+            "motivo_falla": "Motivo de falla",
+            "diagnostico": "Diagnóstico",
+            "trabajo_realizado": "Trabajo realizado",
+            "resultado": "Resultado",
+            "fecha_programada": "Fecha programada",
+            "fecha_inicio": "Fecha de inicio",
+            "fecha_fin": "Fecha de fin",
+            "observaciones": "Observaciones",
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.request_user = kwargs.pop("request_user", None)
+        super().__init__(*args, **kwargs)
+
+        self.fields["activo"].queryset = Activo.objects.select_related("ubicacion").order_by("placa")
+        self.fields["tecnico_asignado"].queryset = User.objects.filter(
+            perfil__rol=PerfilUsuario.ROL_INSTALADOR
+        ).order_by("username").distinct()
+
+        if self.request_user and es_instalador(self.request_user):
+            self.fields["activo"].disabled = True
+            self.fields["tecnico_asignado"].disabled = True
+            self.fields["tipo_mantenimiento"].disabled = True
+            self.fields["fecha_programada"].disabled = True
+
+            if self.instance and self.instance.pk:
+                self.fields["tecnico_asignado"].initial = self.instance.tecnico_asignado
+
+    def clean_tecnico_asignado(self):
+        tecnico_asignado = self.cleaned_data.get("tecnico_asignado")
+
+        if self.request_user and es_instalador(self.request_user):
+            return self.instance.tecnico_asignado if self.instance and self.instance.pk else self.request_user
+
+        if not tecnico_asignado:
+            raise forms.ValidationError("Debes seleccionar un técnico asignado.")
+
+        return tecnico_asignado
+
+    def clean_activo(self):
+        activo = self.cleaned_data.get("activo")
+        if not activo:
+            raise forms.ValidationError("Debes seleccionar un activo.")
+        return activo
