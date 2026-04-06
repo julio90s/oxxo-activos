@@ -1,0 +1,41 @@
+﻿{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}OXXO Activos{% endblock %}</title>
+
+    <link rel="stylesheet" href="{% static 'core/css/base.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/layout.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/components.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/tables.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/forms.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/badges.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/sidebar.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/topbar.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/responsive.css' %}">
+</head>
+<body>
+    <div class="app-layout">
+        {% include "core/includes/sidebar.html" %}
+
+        <div class="app-main">
+            {% include "core/includes/topbar.html" %}
+
+            <main class="app-content">
+                {% include "core/includes/messages.html" %}
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <script src="{% static 'core/js/app.js' %}"></script>
+    <script src="{% static 'core/js/sidebar.js' %}"></script>
+    <script src="{% static 'core/js/modals.js' %}"></script>
+    <script src="{% static 'core/js/filters.js' %}"></script>
+    <script src="{% static 'core/js/tabs.js' %}"></script>
+    <script src="{% static 'core/js/preview.js' %}"></script>
+</body>
+</html>

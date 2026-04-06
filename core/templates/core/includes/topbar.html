@@ -1,0 +1,13 @@
+﻿<header class="topbar">
+    <div class="topbar__left">
+        <button type="button" class="topbar__menu-btn" id="sidebarToggle">☰</button>
+        <div>
+            <h1 class="topbar__title">{{ titulo_dashboard|default:"OXXO Activos" }}</h1>
+            <p class="topbar__subtitle">Bienvenido, {{ request.user.username }}</p>
+        </div>
+    </div>
+
+    <div class="topbar__right">
+        <a href="/admin/" class="btn btn--ghost">Admin</a>
+    </div>
+</header>

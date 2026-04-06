@@ -1,0 +1,307 @@
+{% extends "core/base.html" %}
+
+{% block title %}Detalle de activo | OXXO Activos{% endblock %}
+
+{% block content %}
+<div class="page-header page-header--between">
+    <div>
+        <h1>Detalle de activo</h1>
+        <p>Consulta completa del activo y su trazabilidad.</p>
+    </div>
+
+    <div class="page-header__actions">
+        <a href="{% url 'activos_lista' %}" class="btn btn--ghost">Volver</a>
+
+        {% if request.user.is_superuser or request.user.perfil.rol == "ADMINISTRADOR" %}
+        <a href="{% url 'activo_editar' activo.id %}" class="btn btn-primary">
+            Editar activo
+        </a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span>Movimientos</span>
+        <strong>{{ total_movimientos }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Mantenimientos</span>
+        <strong>{{ total_mantenimientos }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Órdenes</span>
+        <strong>{{ total_ordenes }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Última actividad</span>
+        <strong>
+            {% if ultima_actividad %}
+                {{ ultima_actividad.fecha_evento }}
+            {% else %}
+                Sin actividad
+            {% endif %}
+        </strong>
+    </div>
+</div>
+
+<div class="detail-grid">
+    <div class="panel">
+        <div class="panel__header">
+            <h2>Información general</h2>
+        </div>
+
+        <div class="info-grid">
+            <div class="info-item">
+                <span class="info-label">Placa</span>
+                <strong>{{ activo.placa }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Número de serie</span>
+                <strong>{{ activo.numero_serie }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Tipo</span>
+                <strong>{{ activo.tipo }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Marca</span>
+                <strong>{{ activo.marca }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Modelo</span>
+                <strong>{{ activo.modelo }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Ubicación actual</span>
+                <strong>{{ activo.ubicacion.nombre }} ({{ activo.ubicacion.codigo_cr }})</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Estatus</span>
+                <strong>
+                    {% if activo.estatus == "DISPONIBLE" %}
+                        <span class="badge badge-disponible">Disponible</span>
+                    {% elif activo.estatus == "ASIGNADO" %}
+                        <span class="badge badge-asignado">Asignado</span>
+                    {% elif activo.estatus == "INACTIVO" %}
+                        <span class="badge badge-inactivo">Inactivo</span>
+                    {% elif activo.estatus == "BAJA" %}
+                        <span class="badge badge-baja">Baja</span>
+                    {% else %}
+                        <span class="badge badge-neutral">{{ activo.estatus }}</span>
+                    {% endif %}
+                </strong>
+            </div>
+
+            <div class="info-item info-item--full">
+                <span class="info-label">Observaciones</span>
+                <strong>{{ activo.observaciones|default:"Sin observaciones registradas." }}</strong>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel__header">
+            <h2>Historial / auditoría</h2>
+        </div>
+
+        <div class="timeline">
+            {% for log in historial %}
+                <div class="timeline-item">
+                    <div class="timeline-dot"></div>
+                    <div class="timeline-content">
+                        <div class="timeline-top">
+                            <strong>{{ log.get_accion_display }}</strong>
+                            <span>{{ log.fecha_evento }}</span>
+                        </div>
+
+                        <p>{{ log.detalle }}</p>
+
+                        {% if log.valor_anterior or log.valor_nuevo %}
+                            <div class="log-diff">
+                                {% if log.valor_anterior %}
+                                    <div class="log-old">
+                                        <strong>Antes:</strong>
+                                        <pre>{{ log.valor_anterior }}</pre>
+                                    </div>
+                                {% endif %}
+
+                                {% if log.valor_nuevo %}
+                                    <div class="log-new">
+                                        <strong>Después:</strong>
+                                        <pre>{{ log.valor_nuevo }}</pre>
+                                    </div>
+                                {% endif %}
+                            </div>
+                        {% endif %}
+
+                        <small>
+                            Usuario: {{ log.username|default:"Sin usuario" }}
+                            {% if log.rol %} | Rol: {{ log.rol }}{% endif %}
+                        </small>
+                    </div>
+                </div>
+            {% empty %}
+                <p>No hay historial registrado para este activo.</p>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Órdenes de instalación relacionadas</h2>
+    </div>
+
+    <div class="table-wrapper">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Folio</th>
+                    <th>Estatus</th>
+                    <th>Técnico</th>
+                    <th>Origen</th>
+                    <th>Destino</th>
+                    <th>Fecha</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in ordenes_instalacion %}
+                <tr>
+                    <td>{{ item.orden_instalacion.folio }}</td>
+                    <td>{{ item.orden_instalacion.get_estatus_display }}</td>
+                    <td>{{ item.orden_instalacion.usuario_instalador.username }}</td>
+                    <td>{{ item.orden_instalacion.tienda_origen.nombre }}</td>
+                    <td>{{ item.orden_instalacion.tienda_destino.nombre }}</td>
+                    <td>{{ item.orden_instalacion.fecha_creacion }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6">No hay órdenes de instalación relacionadas.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Órdenes de mantenimiento relacionadas</h2>
+    </div>
+
+    <div class="table-wrapper">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Folio</th>
+                    <th>Estatus</th>
+                    <th>Tipo</th>
+                    <th>Técnico</th>
+                    <th>Resultado</th>
+                    <th>Fecha</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in ordenes_mantenimiento %}
+                <tr>
+                    <td>{{ item.folio }}</td>
+                    <td>{{ item.get_estatus_display }}</td>
+                    <td>{{ item.get_tipo_mantenimiento_display }}</td>
+                    <td>{{ item.tecnico_asignado.username }}</td>
+                    <td>{{ item.resultado|default:"-" }}</td>
+                    <td>{{ item.fecha_creacion }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6">No hay órdenes de mantenimiento relacionadas.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Órdenes de baja relacionadas</h2>
+    </div>
+
+    <div class="table-wrapper">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Folio</th>
+                    <th>Estatus</th>
+                    <th>Técnico</th>
+                    <th>Tienda central</th>
+                    <th>Motivo</th>
+                    <th>Fecha</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in ordenes_baja %}
+                <tr>
+                    <td>{{ item.orden_baja.folio }}</td>
+                    <td>{{ item.orden_baja.get_estatus_display }}</td>
+                    <td>{{ item.orden_baja.tecnico_asignado.username|default:"-" }}</td>
+                    <td>{{ item.orden_baja.tienda_central.nombre }}</td>
+                    <td>{{ item.orden_baja.get_motivo_baja_display }}</td>
+                    <td>{{ item.orden_baja.fecha_creacion }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6">No hay órdenes de baja relacionadas.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Órdenes de traspaso relacionadas</h2>
+    </div>
+
+    <div class="table-wrapper">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Folio</th>
+                    <th>Estatus</th>
+                    <th>Técnico</th>
+                    <th>Origen</th>
+                    <th>Destino</th>
+                    <th>Fecha</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in ordenes_traspaso %}
+                <tr>
+                    <td>{{ item.orden_traspaso.folio }}</td>
+                    <td>{{ item.orden_traspaso.get_estatus_display }}</td>
+                    <td>{{ item.orden_traspaso.tecnico_asignado.username|default:"-" }}</td>
+                    <td>{{ item.orden_traspaso.tienda_origen.nombre }}</td>
+                    <td>{{ item.orden_traspaso.tienda_destino.nombre }}</td>
+                    <td>{{ item.orden_traspaso.fecha_creacion }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6">No hay órdenes de traspaso relacionadas.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

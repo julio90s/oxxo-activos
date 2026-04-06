@@ -1,0 +1,77 @@
+﻿{% extends "core/base.html" %}
+
+{% block title %}Dashboard | OXXO Activos{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>{{ titulo_dashboard|default:"Dashboard" }}</h1>
+    <p>Panel principal del sistema.</p>
+</div>
+
+<div class="cards-grid">
+    {% if es_admin %}
+        <div class="card-kpi">
+            <span class="card-kpi__label">Total activos</span>
+            <strong class="card-kpi__value">{{ total_activos }}</strong>
+        </div>
+        <div class="card-kpi">
+            <span class="card-kpi__label">Disponibles</span>
+            <strong class="card-kpi__value">{{ activos_disponibles }}</strong>
+        </div>
+        <div class="card-kpi">
+            <span class="card-kpi__label">Asignados</span>
+            <strong class="card-kpi__value">{{ activos_asignados }}</strong>
+        </div>
+        <div class="card-kpi">
+            <span class="card-kpi__label">Baja</span>
+            <strong class="card-kpi__value">{{ activos_baja }}</strong>
+        </div>
+    {% endif %}
+
+    {% if es_instalador %}
+        <div class="card-kpi">
+            <span class="card-kpi__label">Órdenes asignadas</span>
+            <strong class="card-kpi__value">{{ total_ordenes_asignadas }}</strong>
+        </div>
+        <div class="card-kpi">
+            <span class="card-kpi__label">Órdenes pendientes</span>
+            <strong class="card-kpi__value">{{ total_ordenes_pendientes }}</strong>
+        </div>
+    {% endif %}
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Movimientos recientes</h2>
+    </div>
+
+    <div class="table-wrapper">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>Usuario</th>
+                    <th>Acción</th>
+                    <th>Entidad</th>
+                    <th>Referencia</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for log in movimientos_recientes %}
+                <tr>
+                    <td>{{ log.fecha_evento }}</td>
+                    <td>{{ log.username }}</td>
+                    <td>{{ log.accion }}</td>
+                    <td>{{ log.entidad }}</td>
+                    <td>{{ log.referencia }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5">No hay movimientos recientes.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

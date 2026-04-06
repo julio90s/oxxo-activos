@@ -1,0 +1,146 @@
+{% extends "core/base.html" %}
+
+{% block title %}Activos | OXXO Activos{% endblock %}
+
+{% block content %}
+<div class="page-header page-header--between">
+    <div>
+        <h1>Activos</h1>
+        <p>Consulta y filtrado del inventario tecnológico.</p>
+    </div>
+
+    <div class="page-header__actions">
+        
+        <a href="{% url 'activo_crear' %}" class="btn btn--primary">Nuevo activo</a>
+        
+        <span class="badge badge-neutral">
+            Total filtrado: {{ total_activos_filtrados }}
+        </span>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Filtros</h2>
+    </div>
+
+    <form method="get" class="filters-grid">
+        <div class="form-group">
+            <label for="q">Buscar</label>
+            <input
+                type="text"
+                id="q"
+                name="q"
+                value="{{ busqueda }}"
+                placeholder="Placa, serie, tipo, marca, modelo o tienda"
+                class="input"
+            >
+        </div>
+
+        <div class="form-group">
+            <label for="estatus">Estatus</label>
+            <select id="estatus" name="estatus" class="select">
+                <option value="">Todos</option>
+                {% for valor, texto in estatus_choices %}
+                    <option value="{{ valor }}" {% if estatus_seleccionado == valor %}selected{% endif %}>
+                        {{ texto }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="tipo">Tipo</label>
+            <select id="tipo" name="tipo" class="select">
+                <option value="">Todos</option>
+                {% for item in tipos_disponibles %}
+                    <option value="{{ item }}" {% if tipo_seleccionado == item %}selected{% endif %}>
+                        {{ item }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="ubicacion">Ubicación</label>
+            <select id="ubicacion" name="ubicacion" class="select">
+                <option value="">Todas</option>
+                {% for tienda in ubicaciones_disponibles %}
+                    <option value="{{ tienda.id }}" {% if ubicacion_seleccionada == tienda.id|stringformat:"s" %}selected{% endif %}>
+                        {{ tienda.nombre }} ({{ tienda.codigo_cr }})
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="filters-actions">
+            <button type="submit" class="btn btn--primary">Filtrar</button>
+            <a href="{% url 'activos_lista' %}" class="btn btn--ghost">Limpiar</a>
+        </div>
+    </form>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>Listado de activos</h2>
+    </div>
+
+    <div class="table-wrapper">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Placa</th>
+                    <th>Número de serie</th>
+                    <th>Tipo</th>
+                    <th>Marca</th>
+                    <th>Modelo</th>
+                    <th>Estatus</th>
+                    <th>Ubicación</th>
+                    <th>CR</th>
+                    <th>Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for activo in activos %}
+                <tr>
+                    <td>
+                        <a href="{% url 'activo_detalle' activo.id %}" class="table-link">
+                            {{ activo.placa }}
+                        </a>
+                    </td>
+                    <td>{{ activo.numero_serie }}</td>
+                    <td>{{ activo.tipo }}</td>
+                    <td>{{ activo.marca }}</td>
+                    <td>{{ activo.modelo }}</td>
+                    <td>
+                        {% if activo.estatus == "DISPONIBLE" %}
+                            <span class="badge badge-disponible">Disponible</span>
+                        {% elif activo.estatus == "ASIGNADO" %}
+                            <span class="badge badge-asignado">Asignado</span>
+                        {% elif activo.estatus == "INACTIVO" %}
+                            <span class="badge badge-inactivo">Inactivo</span>
+                        {% elif activo.estatus == "BAJA" %}
+                            <span class="badge badge-baja">Baja</span>
+                        {% else %}
+                            <span class="badge badge-neutral">{{ activo.estatus }}</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ activo.ubicacion.nombre }}</td>
+                    <td>{{ activo.ubicacion.codigo_cr }}</td>
+                    <td>
+                        <div class="table-actions-inline">
+                            <a href="{% url 'activo_detalle' activo.id %}" class="btn btn--ghost btn--sm">Ver</a>
+                            <a href="{% url 'activo_editar' activo.id %}" class="btn btn--ghost btn--sm">Editar</a>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="9">No se encontraron activos con los filtros seleccionados.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

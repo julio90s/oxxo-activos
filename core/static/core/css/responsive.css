@@ -1,0 +1,25 @@
+﻿@media (max-width: 960px){
+    .sidebar{
+        display:none;
+    }
+
+    .topbar__menu-btn{
+        display:inline-flex;
+    }
+
+    .app-content{
+        padding:16px;
+    }
+
+    .detail-grid{
+        grid-template-columns:1fr;
+    }
+
+    .info-grid{
+        grid-template-columns:1fr;
+    }
+
+    .form-grid{
+        grid-template-columns:1fr;
+    }
+}

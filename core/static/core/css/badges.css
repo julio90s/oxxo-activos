@@ -1,0 +1,22 @@
+﻿.badge{
+    display:inline-flex;
+    align-items:center;
+    padding:6px 10px;
+    border-radius:999px;
+    font-size:12px;
+    font-weight:600;
+}
+
+.badge-disponible{background:rgba(34,197,94,.15); color:#86efac;}
+.badge-asignado{background:rgba(245,158,11,.15); color:#fcd34d;}
+.badge-inactivo{background:rgba(100,116,139,.20); color:#cbd5e1;}
+.badge-baja{background:rgba(239,68,68,.15); color:#fca5a5;}
+.badge-en_proceso{background:rgba(59,130,246,.15); color:#93c5fd;}
+.badge-completada{background:rgba(16,185,129,.15); color:#6ee7b7;}
+.badge-cancelada{background:rgba(239,68,68,.15); color:#fca5a5;}
+.badge-en_revision{background:rgba(234,179,8,.15); color:#fde68a;}
+.badge-en_mantenimiento{background:rgba(168,85,247,.15); color:#d8b4fe;}
+.badge-creada{background:rgba(148,163,184,.15); color:#cbd5e1;}
+.badge-recogida{background:rgba(249,115,22,.15); color:#fdba74;}
+.badge-recibida_en_central{background:rgba(6,182,212,.15); color:#67e8f9;}
+.badge-en_transito{background:rgba(139,92,246,.15); color:#c4b5fd;}
