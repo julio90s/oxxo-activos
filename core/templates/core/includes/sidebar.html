@@ -9,12 +9,12 @@
 
         {% if es_admin %}
             <a href="{% url 'activos_lista' %}" class="sidebar__link">Activos</a>
-            <a href="#" class="sidebar__link">Tiendas</a>
+            <a href="{% url 'tiendas_lista' %}" class="sidebar__link">Tiendas</a>
             <a href="#" class="sidebar__link">Órdenes instalación</a>
             <a href="#" class="sidebar__link">Órdenes mantenimiento</a>
             <a href="#" class="sidebar__link">Órdenes baja</a>
             <a href="#" class="sidebar__link">Órdenes traspaso</a>
-            <a href="#" class="sidebar__link">Auditoría</a>
+            <a href="{% url 'auditoria_lista' %}" class="sidebar__link">Auditoría</a>
         {% endif %}
 
         {% if es_instalador %}
@@ -25,6 +25,11 @@
             <a href="#" class="sidebar__link">Mi actividad</a>
         {% endif %}
 
-        <a href="{% url 'logout' %}" class="sidebar__link">Cerrar sesión</a>
+        <form method="post" action="{% url 'logout' %}" style="margin:0;">
+            {% csrf_token %}
+            <button type="submit" class="sidebar__link sidebar__logout-btn">
+                Cerrar sesión
+            </button>
+        </form>
     </nav>
 </aside>

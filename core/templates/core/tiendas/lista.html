@@ -1,0 +1,64 @@
+{% extends "core/base.html" %}
+
+{% block content %}
+<div class="page-header page-header--between">
+    <h1>Tiendas</h1>
+
+    <div>
+        <a href="{% url 'tienda_crear' %}" class="btn btn--primary">Nueva tienda</a>
+        <span class="badge badge-neutral">Total: {{ total }}</span>
+    </div>
+</div>
+
+<div class="panel">
+    <form method="get" class="filters-grid">
+        <input type="text" name="q" value="{{ q }}" placeholder="Nombre o CR" class="input">
+        <input type="text" name="plaza" value="{{ plaza }}" placeholder="Plaza" class="input">
+
+        <select name="estatus" class="select">
+            <option value="">Todos</option>
+            {% for val, txt in estatus_choices %}
+                <option value="{{ val }}" {% if estatus == val %}selected{% endif %}>{{ txt }}</option>
+            {% endfor %}
+        </select>
+
+        <button class="btn btn--primary">Filtrar</button>
+    </form>
+</div>
+
+<div class="panel">
+<table class="table">
+<thead>
+<tr>
+    <th>CR</th>
+    <th>Nombre</th>
+    <th>Plaza</th>
+    <th>Estatus</th>
+    <th>Acciones</th>
+</tr>
+</thead>
+<tbody>
+{% for t in tiendas %}
+<tr>
+    <td>{{ t.codigo_cr }}</td>
+    <td>{{ t.nombre }}</td>
+    <td>{{ t.plaza }}</td>
+    <td>
+        {% if t.estatus == "ACTIVA" %}
+            <span class="badge badge-disponible">Activa</span>
+        {% elif t.estatus == "INACTIVA" %}
+            <span class="badge badge-inactivo">Inactiva</span>
+        {% else %}
+            <span class="badge badge-neutral">{{ t.estatus }}</span>
+        {% endif %}
+    </td>
+    <td>
+        <a href="{% url 'tienda_detalle' t.id %}" class="btn btn--ghost btn--sm">Ver</a>
+        <a href="{% url 'tienda_editar' t.id %}" class="btn btn--ghost btn--sm">Editar</a>
+    </td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}

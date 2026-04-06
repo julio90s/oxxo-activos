@@ -135,3 +135,107 @@ class ActivoForm(forms.ModelForm):
             return self.instance.estatus
 
         return Activo.ESTATUS_DISPONIBLE
+    
+##########
+class TiendaForm(forms.ModelForm):
+    class Meta:
+        model = Tienda
+        fields = [
+            "codigo_cr",
+            "nombre",
+            "plaza",
+            "direccion",
+            "ciudad",
+            "estado",
+            "observaciones",
+            "estatus",
+        ]
+        widgets = {
+            "codigo_cr": forms.TextInput(attrs={"class": "input"}),
+            "nombre": forms.TextInput(attrs={"class": "input"}),
+            "plaza": forms.TextInput(attrs={"class": "input"}),
+            "direccion": forms.TextInput(attrs={"class": "input"}),
+            "ciudad": forms.TextInput(attrs={"class": "input"}),
+            "estado": forms.TextInput(attrs={"class": "input"}),
+            "observaciones": forms.Textarea(attrs={"class": "textarea", "rows": 3}),
+            "estatus": forms.Select(attrs={"class": "select"}),
+        }
+
+    def clean_codigo_cr(self):
+        cr = (self.cleaned_data.get("codigo_cr") or "").strip()
+
+        if not cr:
+            raise forms.ValidationError("El CR es obligatorio.")
+
+        qs = Tienda.objects.filter(codigo_cr__iexact=cr)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+
+        if qs.exists():
+            raise forms.ValidationError("Ya existe una tienda con este CR.")
+
+        return cr
+    
+#___________________________________________________________
+class TiendaForm(forms.ModelForm):
+    class Meta:
+        model = Tienda
+        fields = [
+            "codigo_cr",
+            "nombre",
+            "plaza",
+            "direccion",
+            "ciudad",
+            "estado",
+            "observaciones",
+            "estatus",
+        ]
+        widgets = {
+            "codigo_cr": forms.TextInput(attrs={
+                "class": "form-control",
+                "placeholder": "Código CR"
+            }),
+            "nombre": forms.TextInput(attrs={
+                "class": "form-control",
+                "placeholder": "Nombre de la tienda"
+            }),
+            "plaza": forms.TextInput(attrs={
+                "class": "form-control",
+                "placeholder": "Plaza o región"
+            }),
+            "direccion": forms.TextInput(attrs={
+                "class": "form-control",
+                "placeholder": "Dirección"
+            }),
+            "ciudad": forms.TextInput(attrs={
+                "class": "form-control",
+                "placeholder": "Ciudad"
+            }),
+            "estado": forms.TextInput(attrs={
+                "class": "form-control",
+                "placeholder": "Estado"
+            }),
+            "observaciones": forms.Textarea(attrs={
+                "class": "form-control",
+                "placeholder": "Observaciones",
+                "rows": 3
+            }),
+            "estatus": forms.Select(attrs={
+                "class": "form-control"
+            }),
+        }
+
+    def clean_codigo_cr(self):
+        codigo_cr = (self.cleaned_data.get("codigo_cr") or "").strip()
+
+        if not codigo_cr:
+            raise forms.ValidationError("El código CR es obligatorio.")
+
+        qs = Tienda.objects.filter(codigo_cr__iexact=codigo_cr)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+
+        if qs.exists():
+            raise forms.ValidationError("Ya existe una tienda con este código CR.")
+
+        return codigo_cr

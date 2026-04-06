@@ -12,6 +12,16 @@ urlpatterns = [
     path("activos/<int:activo_id>/editar/", views.activo_editar, name="activo_editar"),
     path("activos/nuevo/", views.activo_crear, name="activo_crear"),
     path("activos/<int:activo_id>/editar/", views.activo_editar, name="activo_editar"),
+    path("activos/<int:activo_id>/dar-baja/", views.activo_dar_baja, name="activo_dar_baja"),
+
+    path("tiendas/", views.tiendas_lista, name="tiendas_lista"),
+    path("tiendas/nueva/", views.tienda_crear, name="tienda_crear"),
+    path("tiendas/<int:tienda_id>/", views.tienda_detalle, name="tienda_detalle"),
+    path("tiendas/<int:tienda_id>/editar/", views.tienda_editar, name="tienda_editar"), 
+    path("tiendas/<int:tienda_id>/cambiar-estatus/", views.tienda_cambiar_estatus, name="tienda_cambiar_estatus"),
+
+    path("auditoria/", views.auditoria_lista, name="auditoria_lista"),
+    path("auditoria/<int:log_id>/", views.auditoria_detalle, name="auditoria_detalle"),
 
     path("logout/", LogoutView.as_view(next_page="/"), name="logout"),
 ]

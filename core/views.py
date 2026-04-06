@@ -5,7 +5,11 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Q
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden
-from .forms import ActivoForm
+from .forms import ActivoForm, TiendaForm
+from django.views.decorators.http import require_POST
+from datetime import timedelta
+from django.utils import timezone
+from django.db.models import Q, Count
 
 from .models import (
     Activo,
@@ -56,8 +60,8 @@ def login_view(request):
     error = None
 
     if request.method == "POST":
-        usuario = request.POST.get("usuario")
-        password = request.POST.get("password")
+        usuario = request.POST.get("usuario", "").strip()
+        password = request.POST.get("password", "")
 
         user = authenticate(request, username=usuario, password=password)
 
@@ -581,3 +585,479 @@ def activo_editar(request, activo_id):
         "titulo": "Editar activo",
         "subtitulo": f"Actualiza la información del activo {activo.placa}",
     })
+#############################
+@login_required
+@require_POST
+def activo_dar_baja(request, activo_id):
+    user = request.user
+
+    if not (user.is_superuser or es_admin(user)):
+        return HttpResponseForbidden("No tienes permisos para dar de baja activos.")
+
+    activo = get_object_or_404(Activo.objects.select_related("ubicacion"), pk=activo_id)
+
+    if activo.estatus == Activo.ESTATUS_BAJA:
+        messages.warning(request, f"El activo {activo.placa} ya se encuentra dado de baja.")
+        return redirect("activo_detalle", activo_id=activo.id)
+
+    # Validaciones defensivas para no romper órdenes/procesos activos
+    tiene_instalacion_activa = DetalleOrdenInstalacion.objects.filter(
+        activo=activo,
+        orden_instalacion__estatus__in=[
+            OrdenTrabajoInstalacion.ESTATUS_ASIGNADA,
+            OrdenTrabajoInstalacion.ESTATUS_EN_PROCESO,
+        ]
+    ).exists()
+
+    tiene_mantenimiento_activo = OrdenTrabajoMantenimiento.objects.filter(
+        activo=activo,
+        estatus__in=[
+            OrdenTrabajoMantenimiento.ESTATUS_ASIGNADA,
+            OrdenTrabajoMantenimiento.ESTATUS_EN_REVISION,
+            OrdenTrabajoMantenimiento.ESTATUS_EN_MANTENIMIENTO,
+        ]
+    ).exists()
+
+    tiene_baja_activa = DetalleOrdenTrabajoBaja.objects.filter(
+        activo=activo,
+        orden_baja__estatus__in=[
+            OrdenTrabajoBaja.ESTATUS_CREADA,
+            OrdenTrabajoBaja.ESTATUS_ASIGNADA,
+            OrdenTrabajoBaja.ESTATUS_RECOGIDA,
+            OrdenTrabajoBaja.ESTATUS_RECIBIDA_EN_CENTRAL,
+        ]
+    ).exists()
+
+    tiene_traspaso_activo = DetalleOrdenTrabajoTraspaso.objects.filter(
+        activo=activo,
+        orden_traspaso__estatus__in=[
+            OrdenTrabajoTraspaso.ESTATUS_CREADA,
+            OrdenTrabajoTraspaso.ESTATUS_ASIGNADA,
+            OrdenTrabajoTraspaso.ESTATUS_EN_TRANSITO,
+        ]
+    ).exists()
+
+    if (
+        tiene_instalacion_activa
+        or tiene_mantenimiento_activo
+        or tiene_baja_activa
+        or tiene_traspaso_activo
+    ):
+        messages.error(
+            request,
+            (
+                f"No se puede dar de baja el activo {activo.placa} porque "
+                "tiene una orden o proceso activo relacionado."
+            )
+        )
+        return redirect("activo_detalle", activo_id=activo.id)
+
+    estatus_anterior = activo.estatus
+    ubicacion_anterior = str(activo.ubicacion) if activo.ubicacion else None
+
+    activo.estatus = Activo.ESTATUS_BAJA
+    activo.save(update_fields=["estatus"])
+
+    LogAuditoria.objects.create(
+        usuario=request.user,
+        accion=LogAuditoria.ACCION_CAMBIO_ESTATUS,
+        entidad="Activo",
+        entidad_id=activo.pk,
+        referencia=activo.placa,
+        detalle=(
+            f"El activo {activo.placa} fue dado de baja desde el frontend. "
+            f"Estatus anterior: {estatus_anterior}. "
+            f"Ubicación actual conservada: {ubicacion_anterior}."
+        ),
+        valor_anterior={
+            "estatus": estatus_anterior,
+            "ubicacion": ubicacion_anterior,
+        },
+        valor_nuevo={
+            "estatus": activo.estatus,
+            "ubicacion": ubicacion_anterior,
+        },
+        observaciones="Baja lógica ejecutada desde la vista de detalle del activo.",
+    )
+
+    messages.success(request, f"El activo {activo.placa} fue dado de baja correctamente.")
+    return redirect("activo_detalle", activo_id=activo.id)
+
+######
+# ==============================
+# TIENDAS
+# ==============================
+
+@login_required
+def tiendas_lista(request):
+    user = request.user
+
+    if not es_admin(user):
+        return redirect("dashboard")
+
+    q = request.GET.get("q", "").strip()
+    plaza = request.GET.get("plaza", "").strip()
+    estatus = request.GET.get("estatus", "").strip()
+
+    tiendas = Tienda.objects.all().order_by("nombre")
+
+    if q:
+        tiendas = tiendas.filter(
+            Q(nombre__icontains=q) |
+            Q(codigo_cr__icontains=q)
+        )
+
+    if plaza:
+        tiendas = tiendas.filter(plaza__icontains=plaza)
+
+    if estatus:
+        tiendas = tiendas.filter(estatus=estatus)
+
+    context = {
+        "titulo_dashboard": "Tiendas",
+        "tiendas": tiendas,
+        "q": q,
+        "plaza": plaza,
+        "estatus": estatus,
+        "estatus_choices": Tienda.ESTATUS_CHOICES,
+        "total": tiendas.count(),
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+    }
+
+    return render(request, "core/tiendas/lista.html", context)
+
+
+@login_required
+def tienda_detalle(request, tienda_id):
+    user = request.user
+
+    if not es_admin(user):
+        return redirect("dashboard")
+
+    tienda = get_object_or_404(Tienda, pk=tienda_id)
+
+    activos = Activo.objects.filter(ubicacion=tienda).order_by("placa")
+
+    historial = LogAuditoria.objects.filter(
+        entidad="Tienda",
+        entidad_id=tienda.id
+    ).order_by("-fecha_evento")
+
+    context = {
+        "tienda": tienda,
+        "activos": activos,
+        "historial": historial,
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+    }
+
+    return render(request, "core/tiendas/detalle.html", context)
+
+
+@login_required
+def tienda_crear(request):
+    if not es_admin(request.user):
+        return HttpResponseForbidden()
+
+    if request.method == "POST":
+        form = TiendaForm(request.POST)
+        if form.is_valid():
+            tienda = form.save()
+
+            LogAuditoria.objects.create(
+                usuario=request.user,
+                accion=LogAuditoria.ACCION_CREACION,
+                entidad="Tienda",
+                entidad_id=tienda.pk,
+                referencia=tienda.codigo_cr,
+                detalle=f"Se creó la tienda {tienda.nombre} ({tienda.codigo_cr}).",
+                valor_nuevo={
+                    "nombre": tienda.nombre,
+                    "codigo_cr": tienda.codigo_cr,
+                    "plaza": tienda.plaza,
+                    "estatus": tienda.estatus,
+                }
+            )
+
+            messages.success(request, "Tienda creada correctamente.")
+            return redirect("tiendas_lista")
+
+    else:
+        form = TiendaForm()
+
+    return render(request, "core/tiendas/form.html", {
+        "form": form,
+        "titulo_dashboard": "Nueva tienda",
+        "modo_edicion": False,
+        "es_admin": es_admin(request.user),
+        "es_instalador": es_instalador(request.user),
+    })
+
+
+@login_required
+def tienda_editar(request, tienda_id):
+    if not es_admin(request.user):
+        return HttpResponseForbidden()
+
+    tienda = get_object_or_404(Tienda, pk=tienda_id)
+
+    valores_anteriores = {
+        "nombre": tienda.nombre,
+        "codigo_cr": tienda.codigo_cr,
+        "plaza": tienda.plaza,
+        "estatus": tienda.estatus,
+    }
+
+    if request.method == "POST":
+        form = TiendaForm(request.POST, instance=tienda)
+        form.fields["codigo_cr"].disabled = True
+
+        if form.is_valid():
+            tienda = form.save()
+
+            valores_nuevos = {
+                "nombre": tienda.nombre,
+                "codigo_cr": tienda.codigo_cr,
+                "plaza": tienda.plaza,
+                "estatus": tienda.estatus,
+            }
+
+            if valores_anteriores != valores_nuevos:
+                LogAuditoria.objects.create(
+                    usuario=request.user,
+                    accion=LogAuditoria.ACCION_EDICION,
+                    entidad="Tienda",
+                    entidad_id=tienda.pk,
+                    referencia=tienda.codigo_cr,
+                    detalle=f"Se editó la tienda {tienda.nombre}.",
+                    valor_anterior=valores_anteriores,
+                    valor_nuevo=valores_nuevos,
+                )
+
+            messages.success(request, "Tienda actualizada.")
+            return redirect("tienda_detalle", tienda_id=tienda.id)
+
+    else:
+        form = TiendaForm(instance=tienda)
+        form.fields["codigo_cr"].disabled = True
+
+    return render(request, "core/tiendas/form.html", {
+        "form": form,
+        "tienda": tienda,
+        "titulo_dashboard": "Editar tienda",
+        "modo_edicion": True,
+        "es_admin": es_admin(request.user),
+        "es_instalador": es_instalador(request.user),
+    })
+
+@login_required
+@require_POST
+def tienda_cambiar_estatus(request, tienda_id):
+    user = request.user
+
+    if not es_admin(user):
+        return HttpResponseForbidden("No tienes permisos para cambiar el estatus de tiendas.")
+
+    tienda = get_object_or_404(Tienda, pk=tienda_id)
+
+    estatus_anterior = tienda.estatus
+
+    if tienda.estatus == Tienda.ESTATUS_ACTIVA:
+        tiene_activos = Activo.objects.filter(ubicacion=tienda).exists()
+
+        if tiene_activos:
+            messages.error(
+                request,
+                f"No se puede desactivar la tienda {tienda.nombre} porque tiene activos asignados."
+            )
+            return redirect("tienda_detalle", tienda_id=tienda.id)
+
+        tienda.estatus = Tienda.ESTATUS_INACTIVA
+        accion = LogAuditoria.ACCION_CAMBIO_ESTATUS
+        detalle = f"La tienda {tienda.nombre} ({tienda.codigo_cr}) fue marcada como INACTIVA."
+        mensaje = "Tienda desactivada correctamente."
+    else:
+        tienda.estatus = Tienda.ESTATUS_ACTIVA
+        accion = LogAuditoria.ACCION_CAMBIO_ESTATUS
+        detalle = f"La tienda {tienda.nombre} ({tienda.codigo_cr}) fue reactivada."
+        mensaje = "Tienda activada correctamente."
+
+    tienda.save(update_fields=["estatus"])
+
+    LogAuditoria.objects.create(
+        usuario=request.user,
+        accion=accion,
+        entidad="Tienda",
+        entidad_id=tienda.pk,
+        referencia=tienda.codigo_cr,
+        detalle=detalle,
+        valor_anterior={
+            "estatus": estatus_anterior,
+        },
+        valor_nuevo={
+            "estatus": tienda.estatus,
+        },
+        observaciones="Cambio de estatus realizado desde el frontend de tiendas.",
+    )
+
+    messages.success(request, mensaje)
+    return redirect("tienda_detalle", tienda_id=tienda.id)
+
+@login_required
+def auditoria_lista(request):
+    user = request.user
+
+    if not es_admin(user):
+        return redirect("dashboard")
+
+    q = request.GET.get("q", "").strip()
+    username = request.GET.get("username", "").strip()
+    rol = request.GET.get("rol", "").strip()
+    accion = request.GET.get("accion", "").strip()
+    entidad = request.GET.get("entidad", "").strip()
+    referencia = request.GET.get("referencia", "").strip()
+    fecha_desde = request.GET.get("fecha_desde", "").strip()
+    fecha_hasta = request.GET.get("fecha_hasta", "").strip()
+
+    solo_hoy = request.GET.get("hoy", "").strip()
+    recientes = request.GET.get("recientes", "").strip()
+    solo_mias = request.GET.get("mias", "").strip()
+
+    logs = LogAuditoria.objects.select_related("usuario").all().order_by("-fecha_evento")
+
+    if q:
+        logs = logs.filter(
+            Q(detalle__icontains=q) |
+            Q(username__icontains=q) |
+            Q(rol__icontains=q) |
+            Q(entidad__icontains=q) |
+            Q(referencia__icontains=q) |
+            Q(observaciones__icontains=q)
+        )
+
+    if username:
+        logs = logs.filter(username__icontains=username)
+
+    if rol:
+        logs = logs.filter(rol=rol)
+
+    if accion:
+        logs = logs.filter(accion=accion)
+
+    if entidad:
+        logs = logs.filter(entidad__iexact=entidad)
+
+    if referencia:
+        logs = logs.filter(referencia__icontains=referencia)
+
+    if fecha_desde:
+        logs = logs.filter(fecha_evento__date__gte=fecha_desde)
+
+    if fecha_hasta:
+        logs = logs.filter(fecha_evento__date__lte=fecha_hasta)
+
+    if solo_hoy == "1":
+        hoy = timezone.localdate()
+        logs = logs.filter(fecha_evento__date=hoy)
+
+    if recientes == "1":
+        limite = timezone.now() - timedelta(days=7)
+        logs = logs.filter(fecha_evento__gte=limite)
+
+    if solo_mias == "1":
+        logs = logs.filter(usuario=user)
+
+    total_movimientos = logs.count()
+
+    hoy = timezone.localdate()
+    movimientos_hoy = logs.filter(fecha_evento__date=hoy).count()
+
+    limite_reciente = timezone.now() - timedelta(days=7)
+    usuarios_activos_recientes = (
+        logs.filter(fecha_evento__gte=limite_reciente)
+        .exclude(username__isnull=True)
+        .exclude(username__exact="")
+        .values("username")
+        .distinct()
+        .count()
+    )
+
+    entidad_top = (
+        logs.values("entidad")
+        .annotate(total=Count("id"))
+        .order_by("-total", "entidad")
+        .first()
+    )
+
+    ultima_accion_relevante = logs.first()
+
+    roles_disponibles = (
+        LogAuditoria.objects.exclude(rol__isnull=True)
+        .exclude(rol__exact="")
+        .values_list("rol", flat=True)
+        .distinct()
+        .order_by("rol")
+    )
+
+    entidades_disponibles = (
+        LogAuditoria.objects.exclude(entidad__isnull=True)
+        .exclude(entidad__exact="")
+        .values_list("entidad", flat=True)
+        .distinct()
+        .order_by("entidad")
+    )
+
+    context = {
+        "titulo_dashboard": "Auditoría",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+
+        "logs": logs[:300],
+
+        "q": q,
+        "username": username,
+        "rol": rol,
+        "accion": accion,
+        "entidad": entidad,
+        "referencia": referencia,
+        "fecha_desde": fecha_desde,
+        "fecha_hasta": fecha_hasta,
+        "solo_hoy": solo_hoy,
+        "recientes": recientes,
+        "solo_mias": solo_mias,
+
+        "roles_disponibles": roles_disponibles,
+        "entidades_disponibles": entidades_disponibles,
+        "acciones_disponibles": LogAuditoria.ACCION_CHOICES,
+
+        "total_movimientos": total_movimientos,
+        "movimientos_hoy": movimientos_hoy,
+        "usuarios_activos_recientes": usuarios_activos_recientes,
+        "entidad_top": entidad_top,
+        "ultima_accion_relevante": ultima_accion_relevante,
+    }
+
+    return render(request, "core/auditoria/lista.html", context)
+
+
+@login_required
+def auditoria_detalle(request, log_id):
+    user = request.user
+
+    if not es_admin(user):
+        return redirect("dashboard")
+
+    log = get_object_or_404(
+        LogAuditoria.objects.select_related("usuario"),
+        pk=log_id
+    )
+
+    context = {
+        "titulo_dashboard": f"Auditoría #{log.id}",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "log": log,
+    }
+
+    return render(request, "core/auditoria/detalle.html", context)

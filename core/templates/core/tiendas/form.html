@@ -1,0 +1,131 @@
+{% extends "core/base.html" %}
+
+{% block title %}
+    {% if modo_edicion %}
+        Editar tienda | OXXO Activos
+    {% else %}
+        Nueva tienda | OXXO Activos
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="page-header page-header--between">
+    <div>
+        {% if modo_edicion %}
+            <h1>Editar tienda</h1>
+            <p>Actualiza la información de la tienda seleccionada.</p>
+        {% else %}
+            <h1>Nueva tienda</h1>
+            <p>Registra una nueva tienda dentro del sistema.</p>
+        {% endif %}
+    </div>
+
+    <div class="page-header__actions">
+        <a href="{% url 'tiendas_lista' %}" class="btn btn--ghost">Volver</a>
+
+        {% if modo_edicion and tienda %}
+            <a href="{% url 'tienda_detalle' tienda.id %}" class="btn btn--ghost">Ver detalle</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel__header">
+        <h2>
+            {% if modo_edicion %}
+                Datos de la tienda
+            {% else %}
+                Registro de tienda
+            {% endif %}
+        </h2>
+    </div>
+
+    <form method="post" class="form-grid">
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <div class="form-group form-group--full">
+                <div class="alert alert--error">
+                    {{ form.non_field_errors }}
+                </div>
+            </div>
+        {% endif %}
+
+        <div class="form-group">
+            <label for="{{ form.codigo_cr.id_for_label }}">Código CR</label>
+            {{ form.codigo_cr }}
+            {% if form.codigo_cr.errors %}
+                <div class="form-error">{{ form.codigo_cr.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="form-group">
+            <label for="{{ form.nombre.id_for_label }}">Nombre</label>
+            {{ form.nombre }}
+            {% if form.nombre.errors %}
+                <div class="form-error">{{ form.nombre.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="form-group">
+            <label for="{{ form.plaza.id_for_label }}">Plaza</label>
+            {{ form.plaza }}
+            {% if form.plaza.errors %}
+                <div class="form-error">{{ form.plaza.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="form-group">
+            <label for="{{ form.estatus.id_for_label }}">Estatus</label>
+            {{ form.estatus }}
+            {% if form.estatus.errors %}
+                <div class="form-error">{{ form.estatus.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="form-group form-group--full">
+            <label for="{{ form.direccion.id_for_label }}">Dirección</label>
+            {{ form.direccion }}
+            {% if form.direccion.errors %}
+                <div class="form-error">{{ form.direccion.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="form-group">
+            <label for="{{ form.ciudad.id_for_label }}">Ciudad</label>
+            {{ form.ciudad }}
+            {% if form.ciudad.errors %}
+                <div class="form-error">{{ form.ciudad.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="form-group">
+            <label for="{{ form.estado.id_for_label }}">Estado</label>
+            {{ form.estado }}
+            {% if form.estado.errors %}
+                <div class="form-error">{{ form.estado.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="form-group form-group--full">
+            <label for="{{ form.observaciones.id_for_label }}">Observaciones</label>
+            {{ form.observaciones }}
+            {% if form.observaciones.errors %}
+                <div class="form-error">{{ form.observaciones.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="form-actions form-group--full">
+            <a href="{% url 'tiendas_lista' %}" class="btn btn--ghost">Cancelar</a>
+
+            <button type="submit" class="btn btn--primary">
+                {% if modo_edicion %}
+                    Guardar cambios
+                {% else %}
+                    Crear tienda
+                {% endif %}
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}

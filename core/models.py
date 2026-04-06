@@ -14,6 +14,20 @@ class Tienda(models.Model):
     estado = models.CharField(max_length=100)
     observaciones = models.TextField(blank=True, null=True)
 
+    ESTATUS_ACTIVA = "ACTIVA"
+    ESTATUS_INACTIVA = "INACTIVA"
+
+    ESTATUS_CHOICES = [
+        (ESTATUS_ACTIVA, "Activa"),
+        (ESTATUS_INACTIVA, "Inactiva"),
+    ]
+
+    estatus = models.CharField(
+        max_length=10,
+        choices=ESTATUS_CHOICES,
+        default=ESTATUS_ACTIVA
+    )
+
     class Meta:
         verbose_name = "Tienda"
         verbose_name_plural = "Tiendas"

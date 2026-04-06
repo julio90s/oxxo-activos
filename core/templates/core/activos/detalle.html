@@ -13,9 +13,21 @@
         <a href="{% url 'activos_lista' %}" class="btn btn--ghost">Volver</a>
 
         {% if request.user.is_superuser or request.user.perfil.rol == "ADMINISTRADOR" %}
-        <a href="{% url 'activo_editar' activo.id %}" class="btn btn-primary">
-            Editar activo
-        </a>
+            <a href="{% url 'activo_editar' activo.id %}" class="btn btn-primary">
+                Editar activo
+            </a>
+
+            {% if activo.estatus != "BAJA" %}
+            <form method="post"
+                action="{% url 'activo_dar_baja' activo.id %}"
+                style="display:inline;"
+                onsubmit="return confirm('¿Estás seguro de dar de baja el activo {{ activo.placa }}? Esta acción no elimina el registro, solo cambia su estatus a BAJA.');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn--danger">
+                    Dar de baja
+                </button>
+            </form>
+            {% endif %}
         {% endif %}
     </div>
 </div>

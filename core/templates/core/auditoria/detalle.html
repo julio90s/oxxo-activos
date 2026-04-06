@@ -1,0 +1,155 @@
+{% extends "core/base.html" %}
+
+{% block title %}Detalle de auditoría | OXXO Activos{% endblock %}
+
+{% block content %}
+<div class="page-header page-header--between">
+    <div>
+        <h1>Detalle de movimiento</h1>
+        <p>Consulta completa del registro de auditoría y sus cambios asociados.</p>
+    </div>
+
+    <div class="page-header__actions">
+        <a href="{% url 'auditoria_lista' %}" class="btn btn--ghost">Volver</a>
+    </div>
+</div>
+
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span>ID del log</span>
+        <strong>#{{ log.id }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Fecha exacta</span>
+        <strong>{{ log.fecha_evento }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Usuario</span>
+        <strong>{{ log.username|default:"Sin usuario" }}</strong>
+    </div>
+
+    <div class="kpi-card">
+        <span>Rol</span>
+        <strong>{{ log.rol|default:"-" }}</strong>
+    </div>
+</div>
+
+<div class="detail-grid">
+    <div class="panel">
+        <div class="panel__header">
+            <h2>Información principal</h2>
+        </div>
+
+        <div class="info-grid">
+            <div class="info-item">
+                <span class="info-label">Acción</span>
+                <strong>{{ log.get_accion_display }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Entidad</span>
+                <strong>{{ log.entidad }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Entidad ID</span>
+                <strong>{{ log.entidad_id|default:"-" }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Referencia</span>
+                <strong>{{ log.referencia|default:"-" }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">IP de origen</span>
+                <strong>{{ log.ip_origen|default:"No registrada" }}</strong>
+            </div>
+
+            <div class="info-item">
+                <span class="info-label">Usuario responsable</span>
+                <strong>
+                    {% if log.usuario %}
+                        {{ log.usuario.username }}
+                    {% else %}
+                        Sin relación directa
+                    {% endif %}
+                </strong>
+            </div>
+
+            <div class="info-item info-item--full">
+                <span class="info-label">Detalle</span>
+                <strong>{{ log.detalle }}</strong>
+            </div>
+
+            <div class="info-item info-item--full">
+                <span class="info-label">Observaciones</span>
+                <strong>{{ log.observaciones|default:"Sin observaciones registradas." }}</strong>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel__header">
+            <h2>Resumen visual</h2>
+        </div>
+
+        <div class="timeline">
+            <div class="timeline-item">
+                <div class="timeline-dot"></div>
+                <div class="timeline-content">
+                    <div class="timeline-top">
+                        <strong>{{ log.get_accion_display }}</strong>
+                        <span>{{ log.fecha_evento }}</span>
+                    </div>
+
+                    <p>{{ log.detalle }}</p>
+
+                    <small>
+                        Usuario: {{ log.username|default:"Sin usuario" }}
+                        {% if log.rol %} | Rol: {{ log.rol }}{% endif %}
+                        | Entidad: {{ log.entidad }}
+                        {% if log.referencia %} | Referencia: {{ log.referencia }}{% endif %}
+                    </small>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="detail-grid">
+    <div class="panel">
+        <div class="panel__header">
+            <h2>Antes</h2>
+        </div>
+
+        {% if log.valor_anterior %}
+            <div class="log-diff">
+                <div class="log-old">
+                    <pre>{{ log.valor_anterior }}</pre>
+                </div>
+            </div>
+        {% else %}
+            <p>No hay valor anterior registrado.</p>
+        {% endif %}
+    </div>
+
+    <div class="panel">
+        <div class="panel__header">
+            <h2>Después</h2>
+        </div>
+
+        {% if log.valor_nuevo %}
+            <div class="log-diff">
+                <div class="log-new">
+                    <pre>{{ log.valor_nuevo }}</pre>
+                </div>
+            </div>
+        {% else %}
+            <p>No hay valor nuevo registrado.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
