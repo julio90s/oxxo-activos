@@ -425,3 +425,122 @@
     white-space: nowrap;
     margin: 0 !important;
 }
+.kpi-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 120px;
+    justify-content: center;
+}
+
+.kpi-card__label {
+    font-size: 0.82rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    opacity: 0.75;
+}
+
+.kpi-card__value {
+    font-size: 1.8rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+.kpi-card__hint {
+    font-size: 0.88rem;
+    opacity: 0.7;
+}
+
+.page-header__actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.panel__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.table-responsive {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.table-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.table__empty {
+    text-align: center;
+    padding: 22px 12px;
+    opacity: 0.8;
+}
+
+.detail-label {
+    display: block;
+    font-size: 0.82rem;
+    font-weight: 600;
+    margin-bottom: 6px;
+    opacity: 0.75;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.detail-grid__full {
+    grid-column: 1 / -1;
+}
+
+.timeline__item {
+    position: relative;
+    padding-left: 18px;
+    margin-bottom: 18px;
+    border-left: 2px solid rgba(255,255,255,0.12);
+}
+
+.timeline__content {
+    padding: 10px 0 4px;
+}
+
+.timeline__meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+
+.timeline__extra {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-size: 0.92rem;
+    opacity: 0.82;
+    margin-top: 8px;
+}
+
+.form-group--checks {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    justify-content: flex-end;
+}
+
+.check-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.95rem;
+}
+
+.filters-grid__actions {
+    display: flex;
+    align-items: end;
+    gap: 10px;
+    flex-wrap: wrap;
+}

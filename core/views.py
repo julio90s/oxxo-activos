@@ -1,18 +1,22 @@
+# Django core
 from django import forms
 from django.contrib import messages
 from django.contrib.auth import authenticate, login
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q
-from django.shortcuts import render, redirect, get_object_or_404
-from django.http import HttpResponseForbidden
-from .forms import ActivoForm, TiendaForm
-from django.views.decorators.http import require_POST
-from datetime import timedelta
-from django.utils import timezone
+from django.contrib.auth.models import User
 from django.db.models import Q, Count
-from collections import OrderedDict
-from django.http import HttpResponse
+from django.forms.models import model_to_dict
+from django.http import HttpResponse, HttpResponseForbidden
+from django.shortcuts import render, redirect, get_object_or_404
+from django.utils import timezone
+from django.views.decorators.http import require_POST
 
+# Python estándar
+from datetime import timedelta
+from collections import OrderedDict
+
+# Local (tu app)
+from .forms import ActivoForm, TiendaForm, OrdenTrabajoInstalacionForm
 from .models import (
     Activo,
     OrdenTrabajoInstalacion,
@@ -23,10 +27,16 @@ from .models import (
     OrdenTrabajoTraspaso,
     DetalleOrdenTrabajoTraspaso,
     LogAuditoria,
+    PerfilUsuario,
     Tienda,
 )
-from .admin_permissions import es_admin, es_instalador
-
+from .admin_permissions import (
+    puede_ver_orden,
+    puede_editar_orden,
+    puede_crear_orden,
+    es_admin,
+    es_instalador,
+)
 
 class ActivoForm(forms.ModelForm):
     class Meta:
@@ -1204,3 +1214,391 @@ def auditoria_exportar_excel(request):
     wb.save(response)
 
     return response
+
+def _orden_instalacion_audit_payload(orden):
+    return {
+        "folio": orden.folio,
+        "estatus": orden.estatus,
+        "prioridad": orden.prioridad,
+        "descripcion": orden.descripcion,
+        "usuario_creador": orden.usuario_creador.username if orden.usuario_creador else None,
+        "usuario_instalador": orden.usuario_instalador.username if orden.usuario_instalador else None,
+        "tienda_origen": str(orden.tienda_origen) if orden.tienda_origen else None,
+        "tienda_destino": str(orden.tienda_destino) if orden.tienda_destino else None,
+        "fecha_programada_instalacion": (
+            orden.fecha_programada_instalacion.isoformat()
+            if orden.fecha_programada_instalacion else None
+        ),
+        "comentarios": orden.comentarios,
+    }
+
+
+def _registrar_log_orden_instalacion(usuario, accion, orden, detalle, valor_anterior=None, valor_nuevo=None, observaciones=""):
+    LogAuditoria.objects.create(
+        usuario=usuario,
+        accion=accion,
+        entidad="OrdenTrabajoInstalacion",
+        entidad_id=orden.pk,
+        referencia=orden.folio,
+        detalle=detalle,
+        valor_anterior=valor_anterior,
+        valor_nuevo=valor_nuevo,
+        observaciones=observaciones or None,
+    )
+
+
+def _registrar_log_detalle_instalacion(usuario, accion, orden, activo, detalle_texto):
+    LogAuditoria.objects.create(
+        usuario=usuario,
+        accion=accion,
+        entidad="DetalleOrdenInstalacion",
+        entidad_id=orden.pk,
+        referencia=f"{orden.folio} - {activo.placa}",
+        detalle=detalle_texto,
+        valor_nuevo={
+            "orden": orden.folio,
+            "activo": activo.placa,
+        },
+    )
+
+
+@login_required
+def ordenes_instalacion_lista(request):
+    user = request.user
+
+    if not (es_admin(user) or es_instalador(user)):
+        return redirect("dashboard")
+
+    q = request.GET.get("q", "").strip()
+    folio = request.GET.get("folio", "").strip()
+    estatus = request.GET.get("estatus", "").strip()
+    prioridad = request.GET.get("prioridad", "").strip()
+    usuario_instalador = request.GET.get("usuario_instalador", "").strip()
+    tienda_origen = request.GET.get("tienda_origen", "").strip()
+    tienda_destino = request.GET.get("tienda_destino", "").strip()
+    fecha_desde = request.GET.get("fecha_desde", "").strip()
+    fecha_hasta = request.GET.get("fecha_hasta", "").strip()
+    solo_activas = request.GET.get("activas", "").strip()
+    solo_completadas = request.GET.get("completadas", "").strip()
+    solo_canceladas = request.GET.get("canceladas", "").strip()
+    solo_mias = request.GET.get("mias", "").strip()
+
+    ordenes = OrdenTrabajoInstalacion.objects.select_related(
+        "usuario_creador",
+        "usuario_instalador",
+        "tienda_origen",
+        "tienda_destino",
+    ).annotate(
+        total_activos=Count("detalles", distinct=True)
+    ).order_by("-fecha_creacion")
+
+    if es_instalador(user):
+        ordenes = ordenes.filter(usuario_instalador=user)
+
+    if q:
+        ordenes = ordenes.filter(
+            Q(folio__icontains=q)
+            | Q(descripcion__icontains=q)
+            | Q(comentarios__icontains=q)
+            | Q(usuario_creador__username__icontains=q)
+            | Q(usuario_instalador__username__icontains=q)
+            | Q(tienda_origen__nombre__icontains=q)
+            | Q(tienda_origen__codigo_cr__icontains=q)
+            | Q(tienda_destino__nombre__icontains=q)
+            | Q(tienda_destino__codigo_cr__icontains=q)
+        )
+
+    if folio:
+        ordenes = ordenes.filter(folio__icontains=folio)
+
+    if estatus:
+        ordenes = ordenes.filter(estatus=estatus)
+
+    if prioridad:
+        ordenes = ordenes.filter(prioridad=prioridad)
+
+    if usuario_instalador and es_admin(user):
+        ordenes = ordenes.filter(usuario_instalador_id=usuario_instalador)
+
+    if tienda_origen:
+        ordenes = ordenes.filter(tienda_origen_id=tienda_origen)
+
+    if tienda_destino:
+        ordenes = ordenes.filter(tienda_destino_id=tienda_destino)
+
+    if fecha_desde:
+        ordenes = ordenes.filter(fecha_programada_instalacion__gte=fecha_desde)
+
+    if fecha_hasta:
+        ordenes = ordenes.filter(fecha_programada_instalacion__lte=fecha_hasta)
+
+    if solo_activas == "1":
+        ordenes = ordenes.filter(
+            estatus__in=[
+                OrdenTrabajoInstalacion.ESTATUS_ASIGNADA,
+                OrdenTrabajoInstalacion.ESTATUS_EN_PROCESO,
+            ]
+        )
+
+    if solo_completadas == "1":
+        ordenes = ordenes.filter(estatus=OrdenTrabajoInstalacion.ESTATUS_COMPLETADA)
+
+    if solo_canceladas == "1":
+        ordenes = ordenes.filter(estatus=OrdenTrabajoInstalacion.ESTATUS_CANCELADA)
+
+    if solo_mias == "1":
+        ordenes = ordenes.filter(usuario_instalador=user)
+
+    base_kpi = OrdenTrabajoInstalacion.objects.all()
+    if es_instalador(user):
+        base_kpi = base_kpi.filter(usuario_instalador=user)
+
+    total_activas = base_kpi.filter(
+        estatus__in=[
+            OrdenTrabajoInstalacion.ESTATUS_ASIGNADA,
+            OrdenTrabajoInstalacion.ESTATUS_EN_PROCESO,
+        ]
+    ).count()
+
+    total_completadas = base_kpi.filter(
+        estatus=OrdenTrabajoInstalacion.ESTATUS_COMPLETADA
+    ).count()
+
+    total_canceladas = base_kpi.filter(
+        estatus=OrdenTrabajoInstalacion.ESTATUS_CANCELADA
+    ).count()
+
+    context = {
+        "titulo_dashboard": "Órdenes de instalación",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "ordenes": ordenes,
+        "total": ordenes.count(),
+        "total_activas": total_activas,
+        "total_completadas": total_completadas,
+        "total_canceladas": total_canceladas,
+        "q": q,
+        "folio": folio,
+        "estatus": estatus,
+        "prioridad": prioridad,
+        "usuario_instalador": usuario_instalador,
+        "tienda_origen": tienda_origen,
+        "tienda_destino": tienda_destino,
+        "fecha_desde": fecha_desde,
+        "fecha_hasta": fecha_hasta,
+        "solo_activas": solo_activas,
+        "solo_completadas": solo_completadas,
+        "solo_canceladas": solo_canceladas,
+        "solo_mias": solo_mias,
+        "estatus_choices": OrdenTrabajoInstalacion.ESTATUS_CHOICES,
+        "prioridad_choices": OrdenTrabajoInstalacion.PRIORIDAD_CHOICES,
+        "tiendas": Tienda.objects.all().order_by("nombre"),
+        "instaladores": User.objects.filter(
+            perfil__rol=PerfilUsuario.ROL_INSTALADOR
+        ).order_by("username"),
+    }
+    return render(request, "core/ordenes_instalacion/lista.html", context)
+
+@login_required
+def orden_instalacion_detalle(request, orden_id):
+    user = request.user
+
+    orden = get_object_or_404(
+        OrdenTrabajoInstalacion.objects.select_related(
+            "usuario_creador",
+            "usuario_instalador",
+            "tienda_origen",
+            "tienda_destino",
+        ),
+        pk=orden_id
+    )
+
+    if not puede_ver_orden(user, orden):
+        return redirect("dashboard")
+
+    detalles = orden.detalles.select_related("activo", "activo__ubicacion").order_by("activo__placa")
+
+    historial = LogAuditoria.objects.filter(
+        Q(entidad="OrdenTrabajoInstalacion", entidad_id=orden.id)
+        | Q(referencia=orden.folio)
+        | Q(referencia__icontains=orden.folio)
+    ).order_by("-fecha_evento")
+
+    total_activos = detalles.count()
+    activos_disponibles = detalles.filter(activo__estatus=Activo.ESTATUS_DISPONIBLE).count()
+    activos_asignados = detalles.filter(activo__estatus=Activo.ESTATUS_ASIGNADO).count()
+    ultima_actividad = historial.first()
+
+    context = {
+        "titulo_dashboard": f"Orden {orden.folio}",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "orden": orden,
+        "detalles": detalles,
+        "historial": historial,
+        "total_activos": total_activos,
+        "activos_disponibles": activos_disponibles,
+        "activos_asignados": activos_asignados,
+        "ultima_actividad": ultima_actividad,
+        "puede_editar": puede_editar_orden(user, orden),
+    }
+    return render(request, "core/ordenes_instalacion/detalle.html", context)
+
+
+@login_required
+def orden_instalacion_crear(request):
+    user = request.user
+
+    if not puede_crear_orden(user):
+        return redirect("dashboard")
+
+    if request.method == "POST":
+        form = OrdenTrabajoInstalacionForm(request.POST, request_user=user)
+        if form.is_valid():
+            activos = list(form.cleaned_data.get("activos", []))
+
+            orden = form.save(commit=False)
+            orden.usuario_creador = user
+            orden.save()
+
+            for activo in activos:
+                detalle = DetalleOrdenInstalacion(
+                    orden_instalacion=orden,
+                    activo=activo
+                )
+                detalle.save()
+
+                _registrar_log_detalle_instalacion(
+                    user,
+                    LogAuditoria.ACCION_AGREGAR_DETALLE,
+                    orden,
+                    activo,
+                    f"Se agregó el activo {activo.placa} a la orden de instalación {orden.folio}."
+                )
+
+            _registrar_log_orden_instalacion(
+                user,
+                LogAuditoria.ACCION_CREACION,
+                orden,
+                f"Se creó la orden de instalación {orden.folio}.",
+                valor_nuevo=_orden_instalacion_audit_payload(orden),
+                observaciones="Creación desde frontend de órdenes de instalación."
+            )
+
+            messages.success(request, f"Orden {orden.folio} creada correctamente.")
+            return redirect("orden_instalacion_detalle", orden_id=orden.id)
+
+        messages.error(request, "No se pudo crear la orden. Revisa los campos.")
+    else:
+        form = OrdenTrabajoInstalacionForm(request_user=user)
+
+    context = {
+        "titulo_dashboard": "Nueva orden de instalación",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "form": form,
+        "modo_edicion": False,
+        "orden": None,
+    }
+    return render(request, "core/ordenes_instalacion/form.html", context)
+
+
+@login_required
+def orden_instalacion_editar(request, orden_id):
+    user = request.user
+
+    orden = get_object_or_404(
+        OrdenTrabajoInstalacion.objects.select_related(
+            "usuario_creador",
+            "usuario_instalador",
+            "tienda_origen",
+            "tienda_destino",
+        ),
+        pk=orden_id
+    )
+
+    if not puede_editar_orden(user, orden):
+        return redirect("dashboard")
+
+    valor_anterior = _orden_instalacion_audit_payload(orden)
+    activos_anteriores = list(orden.detalles.values_list("activo_id", flat=True))
+
+    if request.method == "POST":
+        form = OrdenTrabajoInstalacionForm(request.POST, instance=orden, request_user=user)
+        if form.is_valid():
+            activos_nuevos = list(form.cleaned_data.get("activos", []))
+
+            orden = form.save()
+
+            activos_nuevos_ids = [activo.id for activo in activos_nuevos]
+
+            ids_agregar = set(activos_nuevos_ids) - set(activos_anteriores)
+            ids_quitar = set(activos_anteriores) - set(activos_nuevos_ids)
+
+            if ids_quitar:
+                detalles_quitar = DetalleOrdenInstalacion.objects.filter(
+                    orden_instalacion=orden,
+                    activo_id__in=ids_quitar
+                ).select_related("activo")
+
+                for detalle in detalles_quitar:
+                    activo = detalle.activo
+                    detalle.delete()
+                    LogAuditoria.objects.create(
+                        usuario=user,
+                        accion=LogAuditoria.ACCION_ELIMINAR_DETALLE,
+                        entidad="DetalleOrdenInstalacion",
+                        entidad_id=orden.pk,
+                        referencia=f"{orden.folio} - {activo.placa}",
+                        detalle=f"Se quitó el activo {activo.placa} de la orden de instalación {orden.folio}.",
+                    )
+
+            if ids_agregar:
+                activos_agregar = Activo.objects.filter(id__in=ids_agregar)
+                for activo in activos_agregar:
+                    detalle = DetalleOrdenInstalacion(
+                        orden_instalacion=orden,
+                        activo=activo
+                    )
+                    detalle.save()
+
+                    _registrar_log_detalle_instalacion(
+                        user,
+                        LogAuditoria.ACCION_AGREGAR_DETALLE,
+                        orden,
+                        activo,
+                        f"Se agregó el activo {activo.placa} a la orden de instalación {orden.folio}."
+                    )
+
+            valor_nuevo = _orden_instalacion_audit_payload(orden)
+
+            accion = LogAuditoria.ACCION_EDICION
+            if valor_anterior.get("estatus") != valor_nuevo.get("estatus"):
+                accion = LogAuditoria.ACCION_CAMBIO_ESTATUS
+
+            _registrar_log_orden_instalacion(
+                user,
+                accion,
+                orden,
+                f"Se actualizó la orden de instalación {orden.folio}.",
+                valor_anterior=valor_anterior,
+                valor_nuevo=valor_nuevo,
+                observaciones="Edición desde frontend de órdenes de instalación."
+            )
+
+            messages.success(request, f"Orden {orden.folio} actualizada correctamente.")
+            return redirect("orden_instalacion_detalle", orden_id=orden.id)
+
+        messages.error(request, "No se pudo actualizar la orden. Revisa los campos.")
+    else:
+        form = OrdenTrabajoInstalacionForm(instance=orden, request_user=user)
+
+    context = {
+        "titulo_dashboard": f"Editar orden {orden.folio}",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "form": form,
+        "modo_edicion": True,
+        "orden": orden,
+    }
+    return render(request, "core/ordenes_instalacion/form.html", context)

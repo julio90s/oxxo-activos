@@ -70,3 +70,38 @@
     color:#fca5a5;
     font-size:13px;
 }
+
+.form-label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 600;
+}
+
+.form-help {
+    display: block;
+    margin-top: 6px;
+    font-size: 0.85rem;
+    opacity: 0.75;
+}
+
+.form-error {
+    margin-top: 6px;
+    color: #ff8f8f;
+    font-size: 0.88rem;
+}
+
+.form-actions {
+    margin-top: 24px;
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.alert--danger {
+    margin-bottom: 18px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 120, 120, 0.35);
+    background: rgba(255, 120, 120, 0.08);
+    color: #ffd4d4;
+}

@@ -5,20 +5,20 @@
     </div>
 
     <nav class="sidebar__nav">
-        <a href="{% url 'dashboard' %}" class="sidebar__link">Dashboard</a>
+        <a href="{% url 'dashboard' %}" class="sidebar__link {% if request.path == '/dashboard/' %}is-active{% endif %}">Dashboard</a>
 
         {% if es_admin %}
-            <a href="{% url 'activos_lista' %}" class="sidebar__link">Activos</a>
-            <a href="{% url 'tiendas_lista' %}" class="sidebar__link">Tiendas</a>
-            <a href="#" class="sidebar__link">Órdenes instalación</a>
+            <a href="{% url 'activos_lista' %}" class="sidebar__link {% if '/activos/' in request.path %}is-active{% endif %}">Activos</a>
+            <a href="{% url 'tiendas_lista' %}" class="sidebar__link {% if '/tiendas/' in request.path %}is-active{% endif %}">Tiendas</a>
+            <a href="{% url 'ordenes_instalacion_lista' %}" class="sidebar__link {% if '/ordenes-instalacion/' in request.path %}is-active{% endif %}">Órdenes instalación</a>
             <a href="#" class="sidebar__link">Órdenes mantenimiento</a>
             <a href="#" class="sidebar__link">Órdenes baja</a>
             <a href="#" class="sidebar__link">Órdenes traspaso</a>
-            <a href="{% url 'auditoria_lista' %}" class="sidebar__link">Auditoría</a>
+            <a href="{% url 'auditoria_lista' %}" class="sidebar__link {% if '/auditoria/' in request.path %}is-active{% endif %}">Auditoría</a>
         {% endif %}
 
         {% if es_instalador %}
-            <a href="#" class="sidebar__link">Mis órdenes instalación</a>
+            <a href="{% url 'ordenes_instalacion_lista' %}" class="sidebar__link {% if '/ordenes-instalacion/' in request.path %}is-active{% endif %}">Mis órdenes instalación</a>
             <a href="#" class="sidebar__link">Mis órdenes mantenimiento</a>
             <a href="#" class="sidebar__link">Mis órdenes baja</a>
             <a href="#" class="sidebar__link">Mis órdenes traspaso</a>

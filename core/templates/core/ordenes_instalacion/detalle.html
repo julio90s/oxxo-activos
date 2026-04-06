@@ -1,0 +1,217 @@
+{% extends "core/base.html" %}
+
+{% block title %}Detalle de orden | OXXO Activos{% endblock %}
+
+{% block content %}
+<section class="page-header">
+    <div>
+        <h1>Orden de instalación {{ orden.folio }}</h1>
+        <p>Consulta el detalle general, los activos relacionados y el historial de movimientos.</p>
+    </div>
+
+    <div class="page-header__actions">
+        <a href="{% url 'ordenes_instalacion_lista' %}" class="btn btn--secondary">
+            Volver al listado
+        </a>
+
+        {% if puede_editar %}
+            <a href="{% url 'orden_instalacion_editar' orden.id %}" class="btn btn--primary">
+                Editar orden
+            </a>
+        {% endif %}
+    </div>
+</section>
+
+<section class="kpi-grid">
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Estatus</span>
+        <strong class="kpi-card__value">{{ orden.get_estatus_display }}</strong>
+        <span class="kpi-card__hint">Estado actual de la orden</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Prioridad</span>
+        <strong class="kpi-card__value">{{ orden.get_prioridad_display }}</strong>
+        <span class="kpi-card__hint">Nivel de atención</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Activos</span>
+        <strong class="kpi-card__value">{{ total_activos }}</strong>
+        <span class="kpi-card__hint">Relacionados con la orden</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Última actividad</span>
+        <strong class="kpi-card__value">
+            {% if ultima_actividad %}
+                {{ ultima_actividad.fecha_evento|date:"d/m/Y H:i" }}
+            {% else %}
+                —
+            {% endif %}
+        </strong>
+        <span class="kpi-card__hint">Movimiento más reciente</span>
+    </article>
+</section>
+
+<section class="panel">
+    <div class="panel__header">
+        <h2>Información general</h2>
+    </div>
+
+    <div class="detail-grid">
+        <div>
+            <span class="detail-label">Folio</span>
+            <p>{{ orden.folio }}</p>
+        </div>
+
+        <div>
+            <span class="detail-label">Estatus</span>
+            <p>{{ orden.get_estatus_display }}</p>
+        </div>
+
+        <div>
+            <span class="detail-label">Prioridad</span>
+            <p>{{ orden.get_prioridad_display }}</p>
+        </div>
+
+        <div>
+            <span class="detail-label">Usuario creador</span>
+            <p>{{ orden.usuario_creador.username|default:"—" }}</p>
+        </div>
+
+        <div>
+            <span class="detail-label">Usuario instalador</span>
+            <p>{{ orden.usuario_instalador.username|default:"—" }}</p>
+        </div>
+
+        <div>
+            <span class="detail-label">Tienda origen</span>
+            <p>
+                {% if orden.tienda_origen %}
+                    {{ orden.tienda_origen.nombre }} ({{ orden.tienda_origen.codigo_cr }})
+                {% else %}
+                    —
+                {% endif %}
+            </p>
+        </div>
+
+        <div>
+            <span class="detail-label">Tienda destino</span>
+            <p>
+                {% if orden.tienda_destino %}
+                    {{ orden.tienda_destino.nombre }} ({{ orden.tienda_destino.codigo_cr }})
+                {% else %}
+                    —
+                {% endif %}
+            </p>
+        </div>
+
+        <div>
+            <span class="detail-label">Fecha programada</span>
+            <p>
+                {% if orden.fecha_programada_instalacion %}
+                    {{ orden.fecha_programada_instalacion|date:"d/m/Y" }}
+                {% else %}
+                    —
+                {% endif %}
+            </p>
+        </div>
+
+        <div>
+            <span class="detail-label">Fecha de creación</span>
+            <p>{{ orden.fecha_creacion|date:"d/m/Y H:i" }}</p>
+        </div>
+
+        <div class="detail-grid__full">
+            <span class="detail-label">Descripción</span>
+            <p>{{ orden.descripcion|default:"Sin descripción."|linebreaksbr }}</p>
+        </div>
+
+        <div class="detail-grid__full">
+            <span class="detail-label">Comentarios</span>
+            <p>{{ orden.comentarios|default:"Sin comentarios."|linebreaksbr }}</p>
+        </div>
+    </div>
+</section>
+
+<section class="panel">
+    <div class="panel__header">
+        <h2>Activos relacionados</h2>
+        <span class="badge badge--info">{{ total_activos }}</span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Placa</th>
+                    <th>Número de serie</th>
+                    <th>Tipo</th>
+                    <th>Marca</th>
+                    <th>Modelo</th>
+                    <th>Estatus actual</th>
+                    <th>Ubicación actual</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for detalle in detalles %}
+                    <tr>
+                        <td>
+                            {% if es_admin %}
+                                <a href="{% url 'activo_detalle' detalle.activo.id %}">
+                                    {{ detalle.activo.placa }}
+                                </a>
+                            {% else %}
+                                {{ detalle.activo.placa }}
+                            {% endif %}
+                        </td>
+                        <td>{{ detalle.activo.numero_serie }}</td>
+                        <td>{{ detalle.activo.tipo }}</td>
+                        <td>{{ detalle.activo.marca }}</td>
+                        <td>{{ detalle.activo.modelo }}</td>
+                        <td>{{ detalle.activo.get_estatus_display }}</td>
+                        <td>{{ detalle.activo.ubicacion.nombre|default:"—" }}</td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="7" class="table__empty">
+                            Esta orden no tiene activos relacionados.
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="panel">
+    <div class="panel__header">
+        <h2>Historial / Auditoría</h2>
+    </div>
+
+    <div class="timeline">
+        {% for item in historial %}
+            <article class="timeline__item">
+                <div class="timeline__content">
+                    <div class="timeline__meta">
+                        <strong>{{ item.accion }}</strong>
+                        <span>{{ item.fecha_evento|date:"d/m/Y H:i" }}</span>
+                    </div>
+
+                    <p>{{ item.detalle }}</p>
+
+                    <div class="timeline__extra">
+                        <span><strong>Usuario:</strong> {{ item.username|default:item.usuario.username|default:"Sistema" }}</span>
+                        {% if item.referencia %}
+                            <span><strong>Referencia:</strong> {{ item.referencia }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </article>
+        {% empty %}
+            <p>No hay movimientos de auditoría registrados para esta orden.</p>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}

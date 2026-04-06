@@ -1,5 +1,9 @@
 from django import forms
 from .models import Activo, Tienda
+from django.contrib.auth.models import User
+from django.db.models import Q
+from .models import OrdenTrabajoInstalacion, DetalleOrdenInstalacion, PerfilUsuario
+from .admin_permissions import es_admin, es_instalador
 
 
 class ActivoForm(forms.ModelForm):
@@ -239,3 +243,108 @@ class TiendaForm(forms.ModelForm):
             raise forms.ValidationError("Ya existe una tienda con este código CR.")
 
         return codigo_cr
+    
+class OrdenTrabajoInstalacionForm(forms.ModelForm):
+    activos = forms.ModelMultipleChoiceField(
+        queryset=Activo.objects.none(),
+        required=False,
+        widget=forms.SelectMultiple(attrs={
+            "class": "form-control",
+            "size": 8,
+        }),
+        label="Activos relacionados",
+        help_text="Selecciona uno o varios activos para esta orden."
+    )
+
+    class Meta:
+        model = OrdenTrabajoInstalacion
+        fields = [
+            "estatus",
+            "prioridad",
+            "descripcion",
+            "usuario_instalador",
+            "tienda_origen",
+            "tienda_destino",
+            "fecha_programada_instalacion",
+            "comentarios",
+        ]
+        widgets = {
+            "estatus": forms.Select(attrs={"class": "form-control"}),
+            "prioridad": forms.Select(attrs={"class": "form-control"}),
+            "descripcion": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Descripción general de la orden"
+            }),
+            "usuario_instalador": forms.Select(attrs={"class": "form-control"}),
+            "tienda_origen": forms.Select(attrs={"class": "form-control"}),
+            "tienda_destino": forms.Select(attrs={"class": "form-control"}),
+            "fecha_programada_instalacion": forms.DateInput(attrs={
+                "class": "form-control",
+                "type": "date",
+            }),
+            "comentarios": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 4,
+                "placeholder": "Comentarios adicionales"
+            }),
+        }
+        labels = {
+            "estatus": "Estatus",
+            "prioridad": "Prioridad",
+            "descripcion": "Descripción",
+            "usuario_instalador": "Usuario instalador",
+            "tienda_origen": "Tienda origen",
+            "tienda_destino": "Tienda destino",
+            "fecha_programada_instalacion": "Fecha programada de instalación",
+            "comentarios": "Comentarios",
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.request_user = kwargs.pop("request_user", None)
+        super().__init__(*args, **kwargs)
+
+        self.fields["tienda_origen"].queryset = Tienda.objects.all().order_by("nombre")
+        self.fields["tienda_destino"].queryset = Tienda.objects.all().order_by("nombre")
+
+        self.fields["usuario_instalador"].queryset = User.objects.filter(
+            perfil__rol=PerfilUsuario.ROL_INSTALADOR
+        ).order_by("username").distinct()
+
+        activos_qs = Activo.objects.select_related("ubicacion").order_by("placa")
+
+        if self.instance and self.instance.pk:
+            activos_actuales_ids = self.instance.detalles.values_list("activo_id", flat=True)
+            activos_qs = activos_qs.filter(
+                Q(estatus=Activo.ESTATUS_DISPONIBLE) | Q(id__in=activos_actuales_ids)
+            ).distinct()
+            self.fields["activos"].initial = activos_actuales_ids
+        else:
+            activos_qs = activos_qs.filter(estatus=Activo.ESTATUS_DISPONIBLE)
+
+        self.fields["activos"].queryset = activos_qs
+
+        if self.request_user and es_instalador(self.request_user):
+            self.fields["usuario_instalador"].disabled = True
+            self.fields["tienda_origen"].disabled = True
+            self.fields["tienda_destino"].disabled = True
+            self.fields["prioridad"].disabled = True
+            self.fields["activos"].disabled = True
+
+            if self.instance and self.instance.pk:
+                self.fields["usuario_instalador"].initial = self.instance.usuario_instalador
+
+    def clean_usuario_instalador(self):
+        usuario_instalador = self.cleaned_data.get("usuario_instalador")
+
+        if self.request_user and es_instalador(self.request_user):
+            return self.instance.usuario_instalador if self.instance and self.instance.pk else self.request_user
+
+        if not usuario_instalador:
+            raise forms.ValidationError("Debes seleccionar un instalador.")
+
+        return usuario_instalador
+
+    def clean_activos(self):
+        activos = self.cleaned_data.get("activos")
+        return activos

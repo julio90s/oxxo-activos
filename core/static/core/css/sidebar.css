@@ -49,3 +49,8 @@
     appearance: none;
     -webkit-appearance: none;
 }
+.sidebar__link.is-active {
+    background: rgba(255, 255, 255, 0.10);
+    border-left: 3px solid #ff6b57;
+    font-weight: 600;
+}

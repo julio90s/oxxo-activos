@@ -24,5 +24,10 @@ urlpatterns = [
     path("auditoria/exportar/excel/", views.auditoria_exportar_excel, name="auditoria_exportar_excel"),
     path("auditoria/<int:log_id>/", views.auditoria_detalle, name="auditoria_detalle"),
 
+    path("ordenes-instalacion/", views.ordenes_instalacion_lista, name="ordenes_instalacion_lista"),
+    path("ordenes-instalacion/nueva/", views.orden_instalacion_crear, name="orden_instalacion_crear"),
+    path("ordenes-instalacion/<int:orden_id>/", views.orden_instalacion_detalle, name="orden_instalacion_detalle"),
+    path("ordenes-instalacion/<int:orden_id>/editar/", views.orden_instalacion_editar, name="orden_instalacion_editar"),
+
     path("logout/", LogoutView.as_view(next_page="/"), name="logout"),
 ]

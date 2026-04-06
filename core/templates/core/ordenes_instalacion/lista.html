@@ -1,0 +1,228 @@
+{% extends "core/base.html" %}
+
+{% block title %}Órdenes de instalación | OXXO Activos{% endblock %}
+
+{% block content %}
+<section class="page-header">
+    <div>
+        <h1>Órdenes de instalación</h1>
+        <p>Consulta, filtra y administra las órdenes de instalación registradas en el sistema.</p>
+    </div>
+
+    <div class="page-header__actions">
+        {% if es_admin %}
+            <a href="{% url 'orden_instalacion_crear' %}" class="btn btn--primary">
+                Nueva orden
+            </a>
+        {% endif %}
+    </div>
+</section>
+
+<section class="kpi-grid">
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Total</span>
+        <strong class="kpi-card__value">{{ total }}</strong>
+        <span class="kpi-card__hint">Órdenes filtradas</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Activas</span>
+        <strong class="kpi-card__value">{{ total_activas }}</strong>
+        <span class="kpi-card__hint">Asignadas o en proceso</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Completadas</span>
+        <strong class="kpi-card__value">{{ total_completadas }}</strong>
+        <span class="kpi-card__hint">Órdenes cerradas correctamente</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Canceladas</span>
+        <strong class="kpi-card__value">{{ total_canceladas }}</strong>
+        <span class="kpi-card__hint">Órdenes detenidas</span>
+    </article>
+</section>
+
+<section class="panel">
+    <div class="panel__header">
+        <h2>Filtros</h2>
+    </div>
+
+    <form method="get" class="filters-grid">
+        <div class="form-group">
+            <label for="id_q">Búsqueda general</label>
+            <input type="text" name="q" id="id_q" class="form-control" value="{{ q }}" placeholder="Folio, descripción, tienda, usuario...">
+        </div>
+
+        <div class="form-group">
+            <label for="id_folio">Folio</label>
+            <input type="text" name="folio" id="id_folio" class="form-control" value="{{ folio }}" placeholder="Ej. OI-0001">
+        </div>
+
+        <div class="form-group">
+            <label for="id_estatus">Estatus</label>
+            <select name="estatus" id="id_estatus" class="form-control">
+                <option value="">Todos</option>
+                {% for value, label in estatus_choices %}
+                    <option value="{{ value }}" {% if estatus == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="id_prioridad">Prioridad</label>
+            <select name="prioridad" id="id_prioridad" class="form-control">
+                <option value="">Todas</option>
+                {% for value, label in prioridad_choices %}
+                    <option value="{{ value }}" {% if prioridad == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        {% if es_admin %}
+        <div class="form-group">
+            <label for="id_usuario_instalador">Instalador</label>
+            <select name="usuario_instalador" id="id_usuario_instalador" class="form-control">
+                <option value="">Todos</option>
+                {% for item in instaladores %}
+                    <option value="{{ item.id }}" {% if usuario_instalador == item.id|stringformat:"s" %}selected{% endif %}>
+                        {{ item.username }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+
+        <div class="form-group">
+            <label for="id_tienda_origen">Tienda origen</label>
+            <select name="tienda_origen" id="id_tienda_origen" class="form-control">
+                <option value="">Todas</option>
+                {% for tienda in tiendas %}
+                    <option value="{{ tienda.id }}" {% if tienda_origen == tienda.id|stringformat:"s" %}selected{% endif %}>
+                        {{ tienda.nombre }} ({{ tienda.codigo_cr }})
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="id_tienda_destino">Tienda destino</label>
+            <select name="tienda_destino" id="id_tienda_destino" class="form-control">
+                <option value="">Todas</option>
+                {% for tienda in tiendas %}
+                    <option value="{{ tienda.id }}" {% if tienda_destino == tienda.id|stringformat:"s" %}selected{% endif %}>
+                        {{ tienda.nombre }} ({{ tienda.codigo_cr }})
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="id_fecha_desde">Fecha desde</label>
+            <input type="date" name="fecha_desde" id="id_fecha_desde" class="form-control" value="{{ fecha_desde }}">
+        </div>
+
+        <div class="form-group">
+            <label for="id_fecha_hasta">Fecha hasta</label>
+            <input type="date" name="fecha_hasta" id="id_fecha_hasta" class="form-control" value="{{ fecha_hasta }}">
+        </div>
+
+        <div class="form-group form-group--checks">
+            <label class="check-option">
+                <input type="checkbox" name="activas" value="1" {% if solo_activas == "1" %}checked{% endif %}>
+                Solo activas
+            </label>
+
+            <label class="check-option">
+                <input type="checkbox" name="completadas" value="1" {% if solo_completadas == "1" %}checked{% endif %}>
+                Solo completadas
+            </label>
+
+            <label class="check-option">
+                <input type="checkbox" name="canceladas" value="1" {% if solo_canceladas == "1" %}checked{% endif %}>
+                Solo canceladas
+            </label>
+
+            {% if es_instalador %}
+            <label class="check-option">
+                <input type="checkbox" name="mias" value="1" {% if solo_mias == "1" %}checked{% endif %}>
+                Solo mis órdenes
+            </label>
+            {% endif %}
+        </div>
+
+        <div class="filters-grid__actions">
+            <button type="submit" class="btn btn--primary">Aplicar filtros</button>
+            <a href="{% url 'ordenes_instalacion_lista' %}" class="btn btn--secondary">Limpiar</a>
+        </div>
+    </form>
+</section>
+
+<section class="panel">
+    <div class="panel__header">
+        <h2>Listado de órdenes</h2>
+        <span class="badge badge--info">{{ total }} registro{{ total|pluralize }}</span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Folio</th>
+                    <th>Estatus</th>
+                    <th>Prioridad</th>
+                    <th>Creador</th>
+                    <th>Instalador</th>
+                    <th>Tienda origen</th>
+                    <th>Tienda destino</th>
+                    <th>Fecha programada</th>
+                    <th>Fecha creación</th>
+                    <th>Activos</th>
+                    <th>Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for orden in ordenes %}
+                    <tr>
+                        <td>
+                            <a href="{% url 'orden_instalacion_detalle' orden.id %}">
+                                {{ orden.folio }}
+                            </a>
+                        </td>
+                        <td>
+                            <span class="badge {% if orden.estatus == 'COMPLETADA' %}badge--success{% elif orden.estatus == 'CANCELADA' %}badge--danger{% elif orden.estatus == 'EN_PROCESO' %}badge--warning{% else %}badge--info{% endif %}">
+                                {{ orden.get_estatus_display }}
+                            </span>
+                        </td>
+                        <td>
+                            <span class="badge badge--neutral">{{ orden.get_prioridad_display }}</span>
+                        </td>
+                        <td>{{ orden.usuario_creador.username|default:"—" }}</td>
+                        <td>{{ orden.usuario_instalador.username|default:"—" }}</td>
+                        <td>{% if orden.tienda_origen %}{{ orden.tienda_origen.nombre }}{% else %}—{% endif %}</td>
+                        <td>{% if orden.tienda_destino %}{{ orden.tienda_destino.nombre }}{% else %}—{% endif %}</td>
+                        <td>{% if orden.fecha_programada_instalacion %}{{ orden.fecha_programada_instalacion|date:"d/m/Y" }}{% else %}—{% endif %}</td>
+                        <td>{{ orden.fecha_creacion|date:"d/m/Y H:i" }}</td>
+                        <td>{{ orden.total_activos|default:0 }}</td>
+                        <td>
+                            <div class="table-actions">
+                                <a href="{% url 'orden_instalacion_detalle' orden.id %}" class="btn btn--sm btn--secondary">Ver</a>
+                                {% if puede_editar or es_admin or orden.usuario_instalador_id == request.user.id %}
+                                    <a href="{% url 'orden_instalacion_editar' orden.id %}" class="btn btn--sm btn--primary">Editar</a>
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="11" class="table__empty">
+                            No se encontraron órdenes de instalación con los filtros actuales.
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}
