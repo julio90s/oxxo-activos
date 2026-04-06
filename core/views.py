@@ -26,6 +26,7 @@ from .forms import (
     OrdenTrabajoInstalacionForm,
     OrdenTrabajoMantenimientoForm,
     OrdenTrabajoBajaForm,
+    OrdenTrabajoTraspasoForm,
 )
 from .models import (
     Activo,
@@ -2475,3 +2476,457 @@ def orden_baja_editar(request, orden_id):
     }
 
     return render(request, "core/ordenes_baja/form.html", context)
+
+def _orden_traspaso_audit_payload(orden):
+    return {
+        "folio": orden.folio,
+        "estatus": orden.estatus,
+        "usuario_creador": orden.usuario_creador.username if orden.usuario_creador else None,
+        "tecnico_asignado": orden.tecnico_asignado.username if orden.tecnico_asignado else None,
+        "tienda_origen": orden.tienda_origen.nombre if orden.tienda_origen else None,
+        "tienda_destino": orden.tienda_destino.nombre if orden.tienda_destino else None,
+        "fecha_programada_traspaso": (
+            orden.fecha_programada_traspaso.isoformat()
+            if orden.fecha_programada_traspaso else None
+        ),
+        "fecha_salida": orden.fecha_salida.isoformat() if orden.fecha_salida else None,
+        "fecha_recepcion": orden.fecha_recepcion.isoformat() if orden.fecha_recepcion else None,
+        "fecha_completada": orden.fecha_completada.isoformat() if orden.fecha_completada else None,
+        "observaciones": orden.observaciones,
+    }
+
+
+def _registrar_log_orden_traspaso(
+    usuario,
+    accion,
+    orden,
+    detalle,
+    valor_anterior=None,
+    valor_nuevo=None,
+    observaciones="",
+):
+    LogAuditoria.objects.create(
+        usuario=usuario,
+        accion=accion,
+        entidad="OrdenTrabajoTraspaso",
+        entidad_id=orden.pk,
+        referencia=orden.folio,
+        detalle=detalle,
+        valor_anterior=valor_anterior,
+        valor_nuevo=valor_nuevo,
+        observaciones=observaciones or None,
+    )
+
+
+def _registrar_log_detalle_traspaso(usuario, accion, orden, activo, detalle_texto):
+    LogAuditoria.objects.create(
+        usuario=usuario,
+        accion=accion,
+        entidad="DetalleOrdenTrabajoTraspaso",
+        entidad_id=orden.pk,
+        referencia=f"{orden.folio} - {activo.placa}",
+        detalle=detalle_texto,
+        valor_nuevo={
+            "orden": orden.folio,
+            "activo": activo.placa,
+        },
+    )
+
+
+@login_required
+def ordenes_traspaso_lista(request):
+    user = request.user
+
+    if not (es_admin(user) or es_instalador(user)):
+        return redirect("dashboard")
+
+    q = request.GET.get("q", "").strip()
+    folio = request.GET.get("folio", "").strip()
+    estatus = request.GET.get("estatus", "").strip()
+    tecnico_asignado = request.GET.get("tecnico_asignado", "").strip()
+    activo = request.GET.get("activo", "").strip()
+    tienda_origen = request.GET.get("tienda_origen", "").strip()
+    tienda_destino = request.GET.get("tienda_destino", "").strip()
+    fecha_desde = request.GET.get("fecha_desde", "").strip()
+    fecha_hasta = request.GET.get("fecha_hasta", "").strip()
+    solo_activas = request.GET.get("activas", "").strip()
+    solo_completadas = request.GET.get("completadas", "").strip()
+    solo_canceladas = request.GET.get("canceladas", "").strip()
+    solo_mias = request.GET.get("mias", "").strip()
+
+    ordenes = OrdenTrabajoTraspaso.objects.select_related(
+        "usuario_creador",
+        "tecnico_asignado",
+        "tienda_origen",
+        "tienda_destino",
+    ).annotate(
+        total_activos=Count("detalles_traspaso", distinct=True)
+    ).order_by("-fecha_creacion")
+
+    if es_instalador(user):
+        ordenes = ordenes.filter(tecnico_asignado=user)
+
+    if q:
+        ordenes = ordenes.filter(
+            Q(folio__icontains=q) |
+            Q(observaciones__icontains=q) |
+            Q(usuario_creador__username__icontains=q) |
+            Q(tecnico_asignado__username__icontains=q) |
+            Q(tienda_origen__nombre__icontains=q) |
+            Q(tienda_origen__codigo_cr__icontains=q) |
+            Q(tienda_destino__nombre__icontains=q) |
+            Q(tienda_destino__codigo_cr__icontains=q) |
+            Q(detalles_traspaso__activo__placa__icontains=q) |
+            Q(detalles_traspaso__activo__numero_serie__icontains=q)
+        )
+
+    if folio:
+        ordenes = ordenes.filter(folio__icontains=folio)
+
+    if estatus:
+        ordenes = ordenes.filter(estatus=estatus)
+
+    if tecnico_asignado and es_admin(user):
+        ordenes = ordenes.filter(tecnico_asignado_id=tecnico_asignado)
+
+    if activo:
+        ordenes = ordenes.filter(
+            Q(detalles_traspaso__activo__placa__icontains=activo) |
+            Q(detalles_traspaso__activo__numero_serie__icontains=activo)
+        )
+
+    if tienda_origen:
+        ordenes = ordenes.filter(tienda_origen_id=tienda_origen)
+
+    if tienda_destino:
+        ordenes = ordenes.filter(tienda_destino_id=tienda_destino)
+
+    if fecha_desde:
+        ordenes = ordenes.filter(fecha_programada_traspaso__gte=fecha_desde)
+
+    if fecha_hasta:
+        ordenes = ordenes.filter(fecha_programada_traspaso__lte=fecha_hasta)
+
+    if solo_activas == "1":
+        ordenes = ordenes.filter(
+            estatus__in=[
+                OrdenTrabajoTraspaso.ESTATUS_CREADA,
+                OrdenTrabajoTraspaso.ESTATUS_ASIGNADA,
+                OrdenTrabajoTraspaso.ESTATUS_EN_TRANSITO,
+            ]
+        )
+
+    if solo_completadas == "1":
+        ordenes = ordenes.filter(estatus=OrdenTrabajoTraspaso.ESTATUS_COMPLETADA)
+
+    if solo_canceladas == "1":
+        ordenes = ordenes.filter(estatus=OrdenTrabajoTraspaso.ESTATUS_CANCELADA)
+
+    if solo_mias == "1":
+        ordenes = ordenes.filter(tecnico_asignado=user)
+
+    ordenes = ordenes.distinct()
+
+    for orden in ordenes:
+        primer_detalle = orden.detalles_traspaso.select_related("activo").first()
+        orden.primer_activo_resumen = primer_detalle.activo if primer_detalle else None
+
+    base_kpi = OrdenTrabajoTraspaso.objects.all()
+    if es_instalador(user):
+        base_kpi = base_kpi.filter(tecnico_asignado=user)
+
+    context = {
+        "titulo_dashboard": "Órdenes de traspaso",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "ordenes": ordenes,
+        "total": ordenes.count(),
+        "total_activas": base_kpi.filter(
+            estatus__in=[
+                OrdenTrabajoTraspaso.ESTATUS_CREADA,
+                OrdenTrabajoTraspaso.ESTATUS_ASIGNADA,
+                OrdenTrabajoTraspaso.ESTATUS_EN_TRANSITO,
+            ]
+        ).count(),
+        "total_completadas": base_kpi.filter(
+            estatus=OrdenTrabajoTraspaso.ESTATUS_COMPLETADA
+        ).count(),
+        "total_canceladas": base_kpi.filter(
+            estatus=OrdenTrabajoTraspaso.ESTATUS_CANCELADA
+        ).count(),
+        "estatus_choices": OrdenTrabajoTraspaso.ESTATUS_CHOICES,
+        "tiendas": Tienda.objects.all().order_by("nombre"),
+        "tecnicos": User.objects.filter(
+            perfil__rol=PerfilUsuario.ROL_INSTALADOR
+        ).order_by("username").distinct(),
+    }
+
+    return render(request, "core/ordenes_traspaso/lista.html", context)
+
+
+@login_required
+def orden_traspaso_detalle(request, orden_id):
+    user = request.user
+
+    orden = get_object_or_404(
+        OrdenTrabajoTraspaso.objects.select_related(
+            "usuario_creador",
+            "tecnico_asignado",
+            "tienda_origen",
+            "tienda_destino",
+        ),
+        pk=orden_id
+    )
+
+    if not puede_ver_orden(user, orden):
+        return redirect("dashboard")
+
+    detalles = orden.detalles_traspaso.select_related(
+        "activo",
+        "activo__ubicacion",
+    ).order_by("activo__placa")
+
+    historial = LogAuditoria.objects.filter(
+        Q(entidad="OrdenTrabajoTraspaso", entidad_id=orden.id) |
+        Q(referencia=orden.folio) |
+        Q(referencia__icontains=orden.folio) |
+        Q(entidad="DetalleOrdenTrabajoTraspaso", entidad_id=orden.id) |
+        Q(entidad="Activo", entidad_id__in=detalles.values_list("activo_id", flat=True))
+    ).order_by("-fecha_evento")
+
+    total_activos = detalles.count()
+    activos_disponibles = detalles.filter(activo__estatus=Activo.ESTATUS_DISPONIBLE).count()
+    activos_asignados = detalles.filter(activo__estatus=Activo.ESTATUS_ASIGNADO).count()
+    ultima_actividad = historial.first()
+
+    context = {
+        "titulo_dashboard": f"Orden {orden.folio}",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "orden": orden,
+        "detalles": detalles,
+        "historial": historial,
+        "total_activos": total_activos,
+        "activos_disponibles": activos_disponibles,
+        "activos_asignados": activos_asignados,
+        "ultima_actividad": ultima_actividad,
+        "puede_editar": puede_editar_orden(user, orden),
+    }
+
+    return render(request, "core/ordenes_traspaso/detalle.html", context)
+
+
+@login_required
+def orden_traspaso_crear(request):
+    user = request.user
+
+    if not puede_crear_orden(user):
+        return redirect("dashboard")
+
+    if request.method == "POST":
+        form = OrdenTrabajoTraspasoForm(request.POST, request_user=user)
+
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    activos = list(form.cleaned_data.get("activos", []))
+
+                    orden = form.save(commit=False)
+                    orden.usuario_creador = user
+                    orden.save()
+
+                    for activo in activos:
+                        detalle = DetalleOrdenTrabajoTraspaso(
+                            orden_traspaso=orden,
+                            activo=activo,
+                        )
+                        detalle.save()
+
+                        _registrar_log_detalle_traspaso(
+                            user,
+                            LogAuditoria.ACCION_AGREGAR_DETALLE,
+                            orden,
+                            activo,
+                            f"Se agregó el activo {activo.placa} a la orden de traspaso {orden.folio}."
+                        )
+
+                    _registrar_log_orden_traspaso(
+                        user,
+                        LogAuditoria.ACCION_CREACION_ORDEN_TRASPASO,
+                        orden,
+                        f"Se creó la orden de traspaso {orden.folio}.",
+                        valor_nuevo=_orden_traspaso_audit_payload(orden),
+                        observaciones="Creación desde frontend de órdenes de traspaso.",
+                    )
+
+                messages.success(request, f"Orden {orden.folio} creada correctamente.")
+                return redirect("orden_traspaso_detalle", orden_id=orden.id)
+
+            except ValidationError as e:
+                if hasattr(e, "message_dict"):
+                    if "activo" in e.message_dict:
+                        for error in e.message_dict["activo"]:
+                            form.add_error("activos", error)
+                    else:
+                        for campo, errores in e.message_dict.items():
+                            for error in errores:
+                                if campo in form.fields:
+                                    form.add_error(campo, error)
+                                else:
+                                    form.add_error(None, error)
+                else:
+                    for error in e.messages:
+                        form.add_error(None, error)
+
+                messages.error(request, "No se pudo crear la orden. Revisa los activos seleccionados.")
+        else:
+            messages.error(request, "No se pudo crear la orden. Revisa los campos.")
+    else:
+        form = OrdenTrabajoTraspasoForm(request_user=user)
+
+    context = {
+        "titulo_dashboard": "Nueva orden de traspaso",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "form": form,
+        "modo_edicion": False,
+        "orden": None,
+    }
+
+    return render(request, "core/ordenes_traspaso/form.html", context)
+
+
+@login_required
+def orden_traspaso_editar(request, orden_id):
+    user = request.user
+
+    orden = get_object_or_404(
+        OrdenTrabajoTraspaso.objects.select_related(
+            "usuario_creador",
+            "tecnico_asignado",
+            "tienda_origen",
+            "tienda_destino",
+        ),
+        pk=orden_id
+    )
+
+    if not puede_editar_orden(user, orden):
+        return redirect("dashboard")
+
+    valor_anterior = _orden_traspaso_audit_payload(orden)
+    activos_anteriores = list(orden.detalles_traspaso.values_list("activo_id", flat=True))
+
+    if request.method == "POST":
+        form = OrdenTrabajoTraspasoForm(
+            request.POST,
+            instance=orden,
+            request_user=user,
+        )
+
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    activos_nuevos = list(form.cleaned_data.get("activos", []))
+
+                    orden = form.save()
+
+                    activos_nuevos_ids = [activo.id for activo in activos_nuevos]
+
+                    ids_agregar = set(activos_nuevos_ids) - set(activos_anteriores)
+                    ids_quitar = set(activos_anteriores) - set(activos_nuevos_ids)
+
+                    if ids_quitar:
+                        detalles_quitar = DetalleOrdenTrabajoTraspaso.objects.filter(
+                            orden_traspaso=orden,
+                            activo_id__in=ids_quitar
+                        ).select_related("activo")
+
+                        for detalle in detalles_quitar:
+                            activo = detalle.activo
+                            detalle.delete()
+
+                            LogAuditoria.objects.create(
+                                usuario=user,
+                                accion=LogAuditoria.ACCION_ELIMINAR_DETALLE,
+                                entidad="DetalleOrdenTrabajoTraspaso",
+                                entidad_id=orden.pk,
+                                referencia=f"{orden.folio} - {activo.placa}",
+                                detalle=f"Se quitó el activo {activo.placa} de la orden de traspaso {orden.folio}.",
+                            )
+
+                    if ids_agregar:
+                        activos_agregar = Activo.objects.filter(id__in=ids_agregar)
+
+                        for activo in activos_agregar:
+                            detalle = DetalleOrdenTrabajoTraspaso(
+                                orden_traspaso=orden,
+                                activo=activo
+                            )
+                            detalle.save()
+
+                            _registrar_log_detalle_traspaso(
+                                user,
+                                LogAuditoria.ACCION_AGREGAR_DETALLE,
+                                orden,
+                                activo,
+                                f"Se agregó el activo {activo.placa} a la orden de traspaso {orden.folio}."
+                            )
+
+                    valor_nuevo = _orden_traspaso_audit_payload(orden)
+
+                    if valor_anterior != valor_nuevo or ids_agregar or ids_quitar:
+                        accion_log = LogAuditoria.ACCION_EDICION
+                        detalle_log = f"Se actualizó la orden de traspaso {orden.folio}."
+
+                        if valor_anterior.get("estatus") != valor_nuevo.get("estatus"):
+                            accion_log = LogAuditoria.ACCION_CAMBIO_ESTATUS_ORDEN_TRASPASO
+                            detalle_log = (
+                                f"La orden de traspaso {orden.folio} cambió de "
+                                f"{valor_anterior.get('estatus')} a {valor_nuevo.get('estatus')}."
+                            )
+
+                        _registrar_log_orden_traspaso(
+                            user,
+                            accion_log,
+                            orden,
+                            detalle_log,
+                            valor_anterior=valor_anterior,
+                            valor_nuevo=valor_nuevo,
+                            observaciones="Edición desde frontend de órdenes de traspaso.",
+                        )
+
+                messages.success(request, f"Orden {orden.folio} actualizada correctamente.")
+                return redirect("orden_traspaso_detalle", orden_id=orden.id)
+
+            except ValidationError as e:
+                if hasattr(e, "message_dict"):
+                    if "activo" in e.message_dict:
+                        for error in e.message_dict["activo"]:
+                            form.add_error("activos", error)
+                    else:
+                        for campo, errores in e.message_dict.items():
+                            for error in errores:
+                                if campo in form.fields:
+                                    form.add_error(campo, error)
+                                else:
+                                    form.add_error(None, error)
+                else:
+                    for error in e.messages:
+                        form.add_error(None, error)
+
+                messages.error(request, "No se pudo actualizar la orden. Revisa los activos seleccionados.")
+        else:
+            messages.error(request, "No se pudo actualizar la orden. Revisa los campos.")
+    else:
+        form = OrdenTrabajoTraspasoForm(instance=orden, request_user=user)
+
+    context = {
+        "titulo_dashboard": f"Editar {orden.folio}",
+        "es_admin": es_admin(user),
+        "es_instalador": es_instalador(user),
+        "form": form,
+        "modo_edicion": True,
+        "orden": orden,
+    }
+
+    return render(request, "core/ordenes_traspaso/form.html", context)

@@ -30,7 +30,8 @@
                 Órdenes baja
             </a>
 
-            <a href="#" class="sidebar__link">
+            <a href="{% url 'ordenes_traspaso_lista' %}" class="sidebar__link {% if '/ordenes-traspaso/' in request.path %}is-active{% endif %}">
+
                 Órdenes traspaso
             </a>
 
@@ -52,7 +53,8 @@
                 Mis órdenes baja
             </a>
 
-            <a href="#" class="sidebar__link">
+            <a href="{% url 'ordenes_traspaso_lista' %}" class="sidebar__link {% if '/ordenes-traspaso/' in request.path %}is-active{% endif %}">
+
                 Mis órdenes traspaso
             </a>
 

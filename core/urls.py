@@ -44,6 +44,12 @@ urlpatterns = [
     path("ordenes-baja/<int:orden_id>/", views.orden_baja_detalle, name="orden_baja_detalle"),
     path("ordenes-baja/<int:orden_id>/editar/", views.orden_baja_editar, name="orden_baja_editar"),
 
+        # Órdenes de traspaso
+    path("ordenes-traspaso/", views.ordenes_traspaso_lista, name="ordenes_traspaso_lista"),
+    path("ordenes-traspaso/nueva/", views.orden_traspaso_crear, name="orden_traspaso_crear"),
+    path("ordenes-traspaso/<int:orden_id>/", views.orden_traspaso_detalle, name="orden_traspaso_detalle"),
+    path("ordenes-traspaso/<int:orden_id>/editar/", views.orden_traspaso_editar, name="orden_traspaso_editar"),
+
 
     # Sesión
     path("logout/", LogoutView.as_view(next_page="/"), name="logout"),

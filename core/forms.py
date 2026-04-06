@@ -1,11 +1,20 @@
 from django import forms
-from .models import Activo, Tienda
 from django.contrib.auth.models import User
 from django.db.models import Q
-from .models import OrdenTrabajoInstalacion, DetalleOrdenInstalacion, PerfilUsuario
-from .models import OrdenTrabajoMantenimiento
+
 from .admin_permissions import es_admin, es_instalador
-from .models import OrdenTrabajoBaja, DetalleOrdenTrabajoBaja
+from .models import (
+    Activo,
+    Tienda,
+    PerfilUsuario,
+    OrdenTrabajoInstalacion,
+    DetalleOrdenInstalacion,
+    OrdenTrabajoMantenimiento,
+    OrdenTrabajoBaja,
+    DetalleOrdenTrabajoBaja,
+    OrdenTrabajoTraspaso,
+)
+
 
 class ActivoForm(forms.ModelForm):
     estatus = forms.CharField(widget=forms.HiddenInput(), required=False)
@@ -614,3 +623,156 @@ class OrdenTrabajoBajaForm(forms.ModelForm):
                 id__in=self.instance.detalles_baja.values_list("activo_id", flat=True)
             )
         return activos
+class OrdenTrabajoTraspasoForm(forms.ModelForm):
+    activos = forms.ModelMultipleChoiceField(
+        queryset=Activo.objects.none(),
+        required=False,
+        widget=forms.SelectMultiple(attrs={
+            "class": "form-control",
+            "size": 10
+        }),
+        help_text="Selecciona uno o varios activos para la orden de traspaso.",
+        label="Activos",
+    )
+
+    class Meta:
+        model = OrdenTrabajoTraspaso
+        fields = [
+            "estatus",
+            "tecnico_asignado",
+            "tienda_origen",
+            "tienda_destino",
+            "fecha_programada_traspaso",
+            "observaciones",
+        ]
+        widgets = {
+            "estatus": forms.Select(attrs={"class": "form-control"}),
+            "tecnico_asignado": forms.Select(attrs={"class": "form-control"}),
+            "tienda_origen": forms.Select(attrs={"class": "form-control"}),
+            "tienda_destino": forms.Select(attrs={"class": "form-control"}),
+            "fecha_programada_traspaso": forms.DateInput(attrs={
+                "class": "form-control",
+                "type": "date"
+            }),
+            "observaciones": forms.Textarea(attrs={
+                "class": "form-control",
+                "rows": 4,
+                "placeholder": "Observaciones del traspaso"
+            }),
+        }
+        labels = {
+            "estatus": "Estatus",
+            "tecnico_asignado": "Técnico asignado",
+            "tienda_origen": "Tienda origen",
+            "tienda_destino": "Tienda destino",
+            "fecha_programada_traspaso": "Fecha programada",
+            "observaciones": "Observaciones",
+        }
+
+    def __init__(self, *args, request_user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.request_user = request_user
+
+        self.fields["tecnico_asignado"].queryset = User.objects.filter(
+            perfil__rol=PerfilUsuario.ROL_INSTALADOR
+        ).order_by("username").distinct()
+
+        self.fields["tienda_origen"].queryset = Tienda.objects.order_by("nombre")
+        self.fields["tienda_destino"].queryset = Tienda.objects.order_by("nombre")
+
+        tienda_origen_id = None
+
+        if self.is_bound:
+            tienda_origen_id = self.data.get("tienda_origen") or None
+        elif self.instance and self.instance.pk:
+            tienda_origen_id = self.instance.tienda_origen_id
+
+        activos_qs = Activo.objects.select_related("ubicacion").exclude(
+            estatus__in=[Activo.ESTATUS_BAJA, Activo.ESTATUS_INACTIVO]
+        ).order_by("placa")
+
+        if tienda_origen_id:
+            activos_qs = activos_qs.filter(ubicacion_id=tienda_origen_id)
+
+        if self.instance and self.instance.pk:
+            activos_actuales_ids = list(
+                self.instance.detalles_traspaso.values_list("activo_id", flat=True)
+            )
+
+            activos_qs = Activo.objects.select_related("ubicacion").filter(
+                Q(pk__in=activos_actuales_ids) |
+                (
+                    Q(ubicacion_id=tienda_origen_id) &
+                    ~Q(estatus__in=[Activo.ESTATUS_BAJA, Activo.ESTATUS_INACTIVO])
+                )
+            ).distinct().order_by("placa")
+
+            self.fields["activos"].initial = activos_actuales_ids
+
+        self.fields["activos"].queryset = activos_qs
+
+        if request_user and es_instalador(request_user):
+            self.fields["tecnico_asignado"].queryset = User.objects.filter(pk=request_user.pk)
+            self.fields["tecnico_asignado"].initial = request_user
+            self.fields["tecnico_asignado"].disabled = True
+
+            if self.instance and self.instance.pk:
+                self.fields["tienda_origen"].disabled = True
+                self.fields["tienda_destino"].disabled = True
+                self.fields["fecha_programada_traspaso"].disabled = True
+                self.fields["activos"].disabled = True
+
+    def clean_tecnico_asignado(self):
+        tecnico = self.cleaned_data.get("tecnico_asignado")
+
+        if self.request_user and es_instalador(self.request_user):
+            return self.instance.tecnico_asignado if self.instance and self.instance.pk else self.request_user
+
+        return tecnico
+
+    def clean_tienda_origen(self):
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return self.instance.tienda_origen
+        return self.cleaned_data.get("tienda_origen")
+
+    def clean_tienda_destino(self):
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return self.instance.tienda_destino
+        return self.cleaned_data.get("tienda_destino")
+
+    def clean_fecha_programada_traspaso(self):
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return self.instance.fecha_programada_traspaso
+        return self.cleaned_data.get("fecha_programada_traspaso")
+
+    def clean_activos(self):
+        activos = self.cleaned_data.get("activos")
+
+        if self.request_user and es_instalador(self.request_user) and self.instance and self.instance.pk:
+            return Activo.objects.filter(
+                id__in=self.instance.detalles_traspaso.values_list("activo_id", flat=True)
+            )
+
+        return activos
+
+    def clean(self):
+        cleaned_data = super().clean()
+        estatus = cleaned_data.get("estatus")
+        tecnico_asignado = cleaned_data.get("tecnico_asignado")
+        tienda_origen = cleaned_data.get("tienda_origen")
+        tienda_destino = cleaned_data.get("tienda_destino")
+
+        if self.request_user and es_instalador(self.request_user):
+            cleaned_data["tecnico_asignado"] = self.request_user
+            tecnico_asignado = self.request_user
+
+        if tienda_origen and tienda_destino and tienda_origen == tienda_destino:
+            self.add_error("tienda_destino", "La tienda destino no puede ser la misma que la tienda origen.")
+
+        if estatus in [
+            OrdenTrabajoTraspaso.ESTATUS_ASIGNADA,
+            OrdenTrabajoTraspaso.ESTATUS_EN_TRANSITO,
+        ] and not tecnico_asignado:
+            self.add_error("tecnico_asignado", "Debes asignar un técnico antes de avanzar la orden.")
+
+        return cleaned_data

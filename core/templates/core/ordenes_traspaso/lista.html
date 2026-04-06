@@ -1,0 +1,214 @@
+{% extends "core/base.html" %}
+
+{% block title %}Órdenes de traspaso | OXXO Activos{% endblock %}
+
+{% block content %}
+<section class="page-header">
+    <div>
+        <h1>{% if es_instalador %}Mis órdenes de traspaso{% else %}Órdenes de traspaso{% endif %}</h1>
+        <p>Consulta, filtra y da seguimiento a las órdenes de traspaso entre tiendas.</p>
+    </div>
+
+    <div class="page-header__actions">
+        {% if es_admin %}
+            <a href="{% url 'orden_traspaso_crear' %}" class="btn btn--primary">Nueva orden</a>
+        {% endif %}
+    </div>
+</section>
+
+<section class="kpi-grid">
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Total</span>
+        <strong class="kpi-card__value">{{ total }}</strong>
+        <span class="kpi-card__hint">Órdenes listadas</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Activas</span>
+        <strong class="kpi-card__value">{{ total_activas }}</strong>
+        <span class="kpi-card__hint">Creadas, asignadas o en tránsito</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Completadas</span>
+        <strong class="kpi-card__value">{{ total_completadas }}</strong>
+        <span class="kpi-card__hint">Traspasos cerrados</span>
+    </article>
+
+    <article class="panel kpi-card">
+        <span class="kpi-card__label">Canceladas</span>
+        <strong class="kpi-card__value">{{ total_canceladas }}</strong>
+        <span class="kpi-card__hint">Órdenes canceladas</span>
+    </article>
+</section>
+
+<section class="panel">
+    <div class="panel__header">
+        <h2>Filtros</h2>
+    </div>
+
+    <form method="get" class="filters-grid">
+        <div>
+            <label class="form-label">Búsqueda general</label>
+            <input type="text" name="q" value="{{ request.GET.q }}" class="form-control" placeholder="Folio, tienda, técnico, activo...">
+        </div>
+
+        <div>
+            <label class="form-label">Folio</label>
+            <input type="text" name="folio" value="{{ request.GET.folio }}" class="form-control">
+        </div>
+
+        <div>
+            <label class="form-label">Estatus</label>
+            <select name="estatus" class="form-control">
+                <option value="">Todos</option>
+                {% for value, label in estatus_choices %}
+                    <option value="{{ value }}" {% if request.GET.estatus == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        {% if es_admin %}
+        <div>
+            <label class="form-label">Técnico asignado</label>
+            <select name="tecnico_asignado" class="form-control">
+                <option value="">Todos</option>
+                {% for tecnico in tecnicos %}
+                    <option value="{{ tecnico.id }}" {% if request.GET.tecnico_asignado == tecnico.id|stringformat:"s" %}selected{% endif %}>
+                        {{ tecnico.username }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+
+        <div>
+            <label class="form-label">Activo</label>
+            <input type="text" name="activo" value="{{ request.GET.activo }}" class="form-control" placeholder="Placa o serie">
+        </div>
+
+        <div>
+            <label class="form-label">Tienda origen</label>
+            <select name="tienda_origen" class="form-control">
+                <option value="">Todas</option>
+                {% for tienda in tiendas %}
+                    <option value="{{ tienda.id }}" {% if request.GET.tienda_origen == tienda.id|stringformat:"s" %}selected{% endif %}>
+                        {{ tienda.nombre }} ({{ tienda.codigo_cr }})
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div>
+            <label class="form-label">Tienda destino</label>
+            <select name="tienda_destino" class="form-control">
+                <option value="">Todas</option>
+                {% for tienda in tiendas %}
+                    <option value="{{ tienda.id }}" {% if request.GET.tienda_destino == tienda.id|stringformat:"s" %}selected{% endif %}>
+                        {{ tienda.nombre }} ({{ tienda.codigo_cr }})
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div>
+            <label class="form-label">Fecha desde</label>
+            <input type="date" name="fecha_desde" value="{{ request.GET.fecha_desde }}" class="form-control">
+        </div>
+
+        <div>
+            <label class="form-label">Fecha hasta</label>
+            <input type="date" name="fecha_hasta" value="{{ request.GET.fecha_hasta }}" class="form-control">
+        </div>
+
+        <div class="detail-grid__full">
+            <label class="form-label">Filtros rápidos</label>
+            <div class="form-check-group">
+                <label><input type="checkbox" name="activas" value="1" {% if request.GET.activas == "1" %}checked{% endif %}> Solo activas</label>
+                <label><input type="checkbox" name="completadas" value="1" {% if request.GET.completadas == "1" %}checked{% endif %}> Solo completadas</label>
+                <label><input type="checkbox" name="canceladas" value="1" {% if request.GET.canceladas == "1" %}checked{% endif %}> Solo canceladas</label>
+                {% if es_instalador %}
+                    <label><input type="checkbox" name="mias" value="1" {% if request.GET.mias == "1" %}checked{% endif %}> Solo mis órdenes</label>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn--primary">Aplicar filtros</button>
+            <a href="{% url 'ordenes_traspaso_lista' %}" class="btn btn--secondary">Limpiar</a>
+        </div>
+    </form>
+</section>
+
+<section class="panel">
+    <div class="panel__header">
+        <h2>Listado de órdenes</h2>
+        <span class="badge badge--info">{{ total }}</span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Folio</th>
+                    <th>Estatus</th>
+                    <th>Activos</th>
+                    <th>Activo principal</th>
+                    <th>Técnico</th>
+                    <th>Tienda origen</th>
+                    <th>Tienda destino</th>
+                    <th>Fecha programada</th>
+                    <th>Creación</th>
+                    <th>Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for orden in ordenes %}
+                    <tr>
+                        <td>{{ orden.folio }}</td>
+                        <td>
+                            <span class="badge
+                                {% if orden.estatus == 'COMPLETADA' %}badge--success
+                                {% elif orden.estatus == 'CANCELADA' %}badge--danger
+                                {% else %}badge--warning{% endif %}">
+                                {{ orden.get_estatus_display }}
+                            </span>
+                        </td>
+                        <td>{{ orden.total_activos }}</td>
+                        <td>
+                            {% if orden.primer_activo_resumen %}
+                                {{ orden.primer_activo_resumen.placa }}
+                            {% else %}
+                                —
+                            {% endif %}
+                        </td>
+                        <td>{{ orden.tecnico_asignado.username|default:"—" }}</td>
+                        <td>{{ orden.tienda_origen.nombre }} ({{ orden.tienda_origen.codigo_cr }})</td>
+                        <td>{{ orden.tienda_destino.nombre }} ({{ orden.tienda_destino.codigo_cr }})</td>
+                        <td>
+                            {% if orden.fecha_programada_traspaso %}
+                                {{ orden.fecha_programada_traspaso|date:"d/m/Y" }}
+                            {% else %}
+                                —
+                            {% endif %}
+                        </td>
+                        <td>{{ orden.fecha_creacion|date:"d/m/Y H:i" }}</td>
+                        <td>
+                            <div class="table-actions">
+                                <a href="{% url 'orden_traspaso_detalle' orden.id %}" class="btn btn--sm btn--secondary">Ver</a>
+                                {% if es_admin or puede_editar %}
+                                    <a href="{% url 'orden_traspaso_editar' orden.id %}" class="btn btn--sm btn--primary">Editar</a>
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="10" class="table__empty">No hay órdenes de traspaso registradas.</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

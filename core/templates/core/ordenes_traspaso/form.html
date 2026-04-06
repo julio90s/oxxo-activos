@@ -1,0 +1,115 @@
+{% extends "core/base.html" %}
+
+{% block title %}
+    {% if modo_edicion %}
+        Editar orden de traspaso | OXXO Activos
+    {% else %}
+        Nueva orden de traspaso | OXXO Activos
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+<section class="page-header">
+    <div>
+        <h1>
+            {% if modo_edicion %}
+                Editar orden de traspaso
+            {% else %}
+                Nueva orden de traspaso
+            {% endif %}
+        </h1>
+        <p>
+            {% if modo_edicion %}
+                Actualiza la información de la orden {{ orden.folio }}.
+            {% else %}
+                Registra una nueva orden de traspaso entre tiendas.
+            {% endif %}
+        </p>
+    </div>
+
+    <div class="page-header__actions">
+        {% if modo_edicion and orden %}
+            <a href="{% url 'orden_traspaso_detalle' orden.id %}" class="btn btn--secondary">
+                Cancelar
+            </a>
+        {% else %}
+            <a href="{% url 'ordenes_traspaso_lista' %}" class="btn btn--secondary">
+                Cancelar
+            </a>
+        {% endif %}
+    </div>
+</section>
+
+<section class="panel">
+    <div class="panel__header">
+        <h2>
+            {% if modo_edicion %}
+                Datos de la orden
+            {% else %}
+                Captura de orden
+            {% endif %}
+        </h2>
+    </div>
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <div class="alert alert--danger">
+                {{ form.non_field_errors }}
+            </div>
+        {% endif %}
+
+        <div class="detail-grid">
+            {% for field in form %}
+                <div class="{% if field.name == 'observaciones' or field.name == 'activos' %}detail-grid__full{% endif %}">
+                    <label for="{{ field.id_for_label }}" class="form-label">
+                        {{ field.label }}
+                    </label>
+
+                    {{ field }}
+
+                    {% if field.help_text %}
+                        <small class="form-help">{{ field.help_text }}</small>
+                    {% endif %}
+
+                    {% for error in field.errors %}
+                        <div class="form-error">{{ error }}</div>
+                    {% endfor %}
+                </div>
+            {% endfor %}
+        </div>
+
+        {% if form.fields.activos %}
+        <div class="panel" style="margin-top: 1.5rem;">
+            <div class="panel__header">
+                <h2>Activos del traspaso</h2>
+            </div>
+            <p class="form-help" style="margin-bottom: 1rem;">
+                Selecciona los activos que pertenecen a la tienda origen y que serán trasladados a la tienda destino.
+            </p>
+        </div>
+        {% endif %}
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn--primary">
+                {% if modo_edicion %}
+                    Guardar cambios
+                {% else %}
+                    Crear orden
+                {% endif %}
+            </button>
+
+            {% if modo_edicion and orden %}
+                <a href="{% url 'orden_traspaso_detalle' orden.id %}" class="btn btn--secondary">
+                    Volver al detalle
+                </a>
+            {% else %}
+                <a href="{% url 'ordenes_traspaso_lista' %}" class="btn btn--secondary">
+                    Volver al listado
+                </a>
+            {% endif %}
+        </div>
+    </form>
+</section>
+{% endblock %}
